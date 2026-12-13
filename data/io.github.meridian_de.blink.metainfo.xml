@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.meridian_de.blink</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Blink</name>
+  <name xml:lang="uk">Blink</name>
+  <summary>Edit Markdown with a live preview</summary>
+  <summary xml:lang="uk">Редагуйте Markdown із живим переглядом</summary>
+  <description>
+    <p>Blink is the Markdown editor of the Meridian desktop. It shows a document as source, as rendered text, or both side by side, and keeps unsaved work safe: changes save as you type, back up for recovery after a crash, and never overwrite a change another program made to the file.</p>
+    <p xml:lang="uk">Blink — редактор Markdown робочого столу Meridian. Він показує документ як початковий текст, як відтворений текст або обидва поруч і береже незбережену роботу: зміни зберігаються під час набору, резервуються для відновлення після збою і ніколи не перезаписують зміни іншої програми.</p>
+    <ul>
+      <li>Rendered preview with tables, interactive task lists, footnotes, alerts, collapsible details, typeset math, local images, and syntax-colored code blocks</li>
+      <li xml:lang="uk">Живий перегляд із таблицями, списками завдань, виносками, сповіщеннями, згортаними подробицями, версткою математики, локальними зображеннями та підсвіченими блоками коду</li>
+      <li>Multi-document tab bar with unsaved indicators, middle-click close, and moving tabs to separate windows</li>
+      <li xml:lang="uk">Вкладки документів із позначкою незбережених змін, закриттям середньою кнопкою та перенесенням вкладок в окремі вікна</li>
+      <li>Collapsible folder sidebar listing Markdown files recursively with live filename search</li>
+      <li xml:lang="uk">Згортана бічна панель теки з рекурсивним переліком файлів Markdown і пошуком за назвою</li>
+      <li>Find and replace in the source, and find with match highlights in the rendered preview</li>
+      <li xml:lang="uk">Пошук і заміна в початковому тексті та пошук із підсвічуванням збігів у перегляді</li>
+      <li>Distraction-free fullscreen focus mode and export to standalone HTML or PDF</li>
+      <li xml:lang="uk">Повноекранний режим фокусування та експорт в окремий файл HTML або PDF</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.meridian_de.blink.desktop</launchable>
+  <replaces>
+    <id>io.github.sachesi.blink</id>
+  </replaces>
+  <url type="homepage">https://github.com/meridian-de/blink</url>
+  <url type="bugtracker">https://github.com/meridian-de/blink/issues</url>
+  <url type="vcs-browser">https://github.com/meridian-de/blink</url>
+  <developer id="io.github.meridian_de">
+    <name>sachesi</name>
+    <name xml:lang="uk">sachesi</name>
+  </developer>
+  <branding>
+    <color type="primary" scheme_preference="light">#57e389</color>
+    <color type="primary" scheme_preference="dark">#26a269</color>
+  </branding>
+  <content_rating type="oars-1.1"/>
+  <provides>
+    <binary>blink</binary>
+    <mediatype>text/markdown</mediatype>
+  </provides>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+    <control>touch</control>
+  </supports>
+  <releases>
+    <release version="0.8.1" date="2026-11-23">
+      <description>
+        <p>The preview no longer stalls on crafted wiki links with long runs of pipes or nested images. Staged installs omit system desktop caches.</p>
+        <p xml:lang="uk">Попередній перегляд більше не зависає на вікі-посиланнях із довгими рядами вертикальних рисок або вкладеними зображеннями. Проміжні інсталяції не створюють системних кешів.</p>
+      </description>
+    </release>
+    <release version="0.8.0" date="2026-09-21">
+      <description>
+        <p>Added folder sidebar browsing with recursive Markdown discovery, filename search, file context actions, and recent folders.</p>
+        <p xml:lang="uk">Додано бічну панель теки з рекурсивним пошуком файлів Markdown, фільтрацією за назвою, контекстними діями та нещодавніми теками.</p>
+      </description>
+    </release>
+    <release version="0.7.0" date="2026-09-16">
+      <description>
+        <p>Added interactive task list checkboxes, emoji shortcodes, footnotes, callout alerts, collapsible details, and typeset math in preview and exports.</p>
+        <p xml:lang="uk">Додано інтерактивні списки завдань, скорочення емодзі, виноски, сповіщення, згортані подробиці та верстку математики в перегляді й експорті.</p>
+      </description>
+    </release>
+  </releases>
+</component>

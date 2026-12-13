@@ -3,9 +3,8 @@
 //! preview, it shows only images of the document's folder and follows only web and mail
 //! links.
 
-use gtk::gdk::prelude::GdkCairoContextExt;
-use gtk::{cairo, gdk_pixbuf, pango};
 use pango::prelude::*;
+use pangocairo::{cairo, pango};
 use pulldown_cmark::{Alignment, BlockQuoteKind, CodeBlockKind, Event, Tag, TagEnd};
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -205,9 +204,9 @@ impl Object {
         match self {
             // About as tall as a capital letter, and centred on the lower-case letters.
             Self::Task(_) => {
-                let side = 0.8 * size;
+                let box_dim = 0.8 * size;
                 let middle = 0.28 * size;
-                (side, middle + side / 2.0, side / 2.0 - middle)
+                (box_dim, middle + box_dim / 2.0, box_dim / 2.0 - middle)
             }
             Self::Math { formula, .. } => (
                 formula.width * size,
@@ -224,33 +223,33 @@ impl Object {
         match self {
             Self::Task(checked) => {
                 let top = y - ascent;
-                let side = ascent + descent;
+                let box_dim = ascent + descent;
                 if *checked {
-                    rounded_path(cr, x, top, width, side, 0.2 * side);
+                    rounded_path(cr, x, top, width, box_dim, 0.2 * box_dim);
                     let (red, green, blue) = LINK_COLOR;
                     cr.set_source_rgb(red, green, blue);
                     let _ = cr.fill();
                     cr.set_source_rgb(1.0, 1.0, 1.0);
-                    cr.set_line_width(0.13 * side);
+                    cr.set_line_width(0.13 * box_dim);
                     cr.set_line_cap(cairo::LineCap::Round);
                     cr.set_line_join(cairo::LineJoin::Round);
-                    cr.move_to(x + 0.24 * width, top + 0.52 * side);
-                    cr.line_to(x + 0.42 * width, top + 0.7 * side);
-                    cr.line_to(x + 0.77 * width, top + 0.3 * side);
+                    cr.move_to(x + 0.24 * width, top + 0.52 * box_dim);
+                    cr.line_to(x + 0.42 * width, top + 0.7 * box_dim);
+                    cr.line_to(x + 0.77 * width, top + 0.3 * box_dim);
                     let _ = cr.stroke();
                 } else {
                     let (red, green, blue) = DIM_COLOR;
                     cr.set_source_rgb(red, green, blue);
-                    cr.set_line_width(0.08 * side);
+                    cr.set_line_width(0.08 * box_dim);
                     // Inside the box, as the ticked box is filled to its edge.
-                    let inset = 0.04 * side;
+                    let inset = 0.04 * box_dim;
                     rounded_path(
                         cr,
                         x + inset,
                         top + inset,
                         width - 2.0 * inset,
-                        side - 2.0 * inset,
-                        0.2 * side - inset,
+                        box_dim - 2.0 * inset,
+                        0.2 * box_dim - inset,
                     );
                     let _ = cr.stroke();
                 }
@@ -469,6 +468,10 @@ impl<'a> Reader<'a> {
         self.blocks
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "markdown-to-PDF block builder dispatch"
+    )]
     fn event(&mut self, event: Event) {
         if let Some((_, code)) = self.code.as_mut() {
             match event {
@@ -627,6 +630,7 @@ impl<'a> Reader<'a> {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "markdown tag start dispatch")]
     fn start(&mut self, tag: Tag) {
         match tag {
             Tag::Paragraph => {
@@ -842,7 +846,7 @@ impl<'a> Reader<'a> {
 
 /// A line of a layout as it is set: its offsets in the layout, in points.
 struct Line {
-    line: pango::LayoutLine,
+    pango: pango::LayoutLine,
     /// The byte range of the text it shows.
     range: Range<usize>,
     x: f64,
@@ -860,9 +864,9 @@ fn lines(layout: &pango::Layout) -> Vec<Line> {
         let (top, bottom) = iter.line_yrange();
         let (_, logical) = iter.line_extents();
         let start = usize::try_from(iter.index()).unwrap_or(0);
-        if let Some(line) = iter.line_readonly() {
+        if let Some(pango) = iter.line_readonly() {
             lines.push(Line {
-                line,
+                pango,
                 range: start..text_length,
                 x: f64::from(logical.x()) / scale,
                 top: f64::from(top) / scale,
@@ -1103,7 +1107,7 @@ impl<'a> Typesetter<'a> {
                 self.set_color(TEXT_COLOR);
                 self.cr
                     .move_to(x + line.x, line_top + line.baseline - line.top);
-                pangocairo::functions::show_layout_line(&self.cr, &line.line);
+                pangocairo::functions::show_layout_line(&self.cr, &line.pango);
                 self.draw_objects(line, x, line_top, paragraph, size);
                 self.anchor_line(line, x, line_top, paragraph);
                 self.link_line(line, x, line_top, &paragraph.links);
@@ -1124,7 +1128,7 @@ impl<'a> Typesetter<'a> {
             if !line.range.contains(index) {
                 continue;
             }
-            let left = line.line.index_to_x(saturating_i32(*index), false);
+            let left = line.pango.index_to_x(saturating_i32(*index), false);
             object.draw(
                 &self.cr,
                 x + line.x + f64::from(left) / scale,
@@ -1141,8 +1145,9 @@ impl<'a> Typesetter<'a> {
             if !line.range.contains(index) {
                 continue;
             }
-            let left =
-                x + line.x + f64::from(line.line.index_to_x(saturating_i32(*index), false)) / scale;
+            let left = x
+                + line.x
+                + f64::from(line.pango.index_to_x(saturating_i32(*index), false)) / scale;
             self.cr.tag_begin(
                 cairo::CAIRO_TAG_DEST,
                 &format!("name='{}' x={left:.2} y={top:.2}", tag_string(name)),
@@ -1161,7 +1166,7 @@ impl<'a> Typesetter<'a> {
                 continue;
             }
             let bounds = line
-                .line
+                .pango
                 .x_ranges(saturating_i32(start), saturating_i32(end));
             for [from, to] in bounds.as_chunks::<2>().0 {
                 let left = x + f64::from(*from) / scale;
@@ -1514,6 +1519,7 @@ impl<'a> Typesetter<'a> {
         Ok(())
     }
 
+    #[expect(clippy::too_many_lines, reason = "paginated PDF table layout")]
     fn table(
         &mut self,
         rows: &[Vec<Paragraph>],
@@ -1654,7 +1660,8 @@ impl<'a> Typesetter<'a> {
         let mut top = self.y;
         let mut row = 0;
         while row < rows.len() {
-            let repeat_header = row > 0 && self.y == top && top <= MARGIN && rows.len() > 1;
+            let repeat_header =
+                row > 0 && (self.y - top).abs() < f64::EPSILON && top <= MARGIN && rows.len() > 1;
             if repeat_header {
                 self.table_row(0, &cells[0], &widths, heights[0], x, rows, size, quote)?;
             }
@@ -1681,7 +1688,10 @@ impl<'a> Typesetter<'a> {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal paginated table row helper"
+    )]
     fn table_row(
         &mut self,
         row: usize,
@@ -1723,7 +1733,7 @@ impl<'a> Typesetter<'a> {
             for line in lines {
                 self.set_color(TEXT_COLOR);
                 self.cr.move_to(cell_x + line.x, cell_top + line.baseline);
-                pangocairo::functions::show_layout_line(&self.cr, &line.line);
+                pangocairo::functions::show_layout_line(&self.cr, &line.pango);
                 if let Some(paragraph) = paragraph {
                     self.draw_objects(line, cell_x, cell_top + line.top, paragraph, size);
                 }
@@ -1760,12 +1770,21 @@ impl<'a> Typesetter<'a> {
         quote: Quote,
     ) -> Result<(), cairo::Error> {
         let available = COLUMN_WIDTH - indent - quote.right();
-        let Some((_, pixel_width, pixel_height)) = gdk_pixbuf::Pixbuf::file_info(path) else {
+        let Ok(reader) =
+            image::ImageReader::open(path).and_then(image::ImageReader::with_guessed_format)
+        else {
             return self.image_alt(alt, indent, quote);
         };
+        let Ok((raw_w, raw_h)) = reader.into_dimensions() else {
+            return self.image_alt(alt, indent, quote);
+        };
+        let (pixel_width, pixel_height) = (
+            i32::try_from(raw_w).unwrap_or(i32::MAX),
+            i32::try_from(raw_h).unwrap_or(i32::MAX),
+        );
         let (shown_width, shown_height) =
             markdown::shown_size((pixel_width, pixel_height), shown_width);
-        let (pixel_width, pixel_height) = (
+        let (px_width, px_height) = (
             f64::from(pixel_width.max(1)),
             f64::from(pixel_height.max(1)),
         );
@@ -1774,15 +1793,26 @@ impl<'a> Typesetter<'a> {
         let page_height = Self::bottom() - MARGIN;
         if height > page_height {
             height = page_height;
-            width = height * pixel_width / pixel_height;
+            width = height * px_width / px_height;
         }
         let decode_width = (width * DECODED_PIXELS_PER_POINT).ceil();
-        let pixbuf = if pixel_width > decode_width {
-            gdk_pixbuf::Pixbuf::from_file_at_scale(path, decode_width as i32, -1, true)
-        } else {
-            gdk_pixbuf::Pixbuf::from_file(path)
+        let Ok(decoded) = image::ImageReader::open(path)
+            .and_then(image::ImageReader::with_guessed_format)
+            .map_err(|_| ())
+            .and_then(|r| r.decode().map_err(|_| ()))
+        else {
+            return self.image_alt(alt, indent, quote);
         };
-        let Ok(pixbuf) = pixbuf else {
+        let resized = if px_width > decode_width && decode_width >= 1.0 {
+            let target_w = (decode_width as u32).max(1);
+            let target_h = ((decode_width * px_height / px_width).round() as u32).max(1);
+            decoded.resize(target_w, target_h, image::imageops::FilterType::Triangle)
+        } else {
+            decoded
+        };
+        let rgba = resized.to_rgba8();
+        let (surf_w, surf_h) = (rgba.width().cast_signed(), rgba.height().cast_signed());
+        let Ok(surface) = rgba_to_cairo_surface(rgba.as_raw(), surf_w, surf_h) else {
             return self.image_alt(alt, indent, quote);
         };
 
@@ -1798,10 +1828,10 @@ impl<'a> Typesetter<'a> {
         self.cr.save()?;
         self.cr.translate(x, self.y);
         self.cr.scale(
-            width / f64::from(pixbuf.width()),
-            height / f64::from(pixbuf.height()),
+            width / f64::from(surf_w.max(1)),
+            height / f64::from(surf_h.max(1)),
         );
-        self.cr.set_source_pixbuf(&pixbuf, 0.0, 0.0);
+        self.cr.set_source_surface(&surface, 0.0, 0.0)?;
         self.cr.paint()?;
         self.cr.restore()?;
         self.y += height + PARAGRAPH_GAP + 4.0;
@@ -1850,15 +1880,48 @@ fn cell_padding(size: f64) -> f64 {
     CELL_PADDING_X * size / BODY_SIZE
 }
 
+fn rgba_to_cairo_surface(
+    rgba: &[u8],
+    width: i32,
+    height: i32,
+) -> Result<cairo::ImageSurface, cairo::Error> {
+    let stride = cairo::Format::ARgb32.stride_for_width(width as u32)?;
+    let mut premul = vec![0u8; (stride as usize) * (height as usize)];
+    let row_bytes = (width as usize) * 4;
+    for y in 0..(height as usize) {
+        let src_row = &rgba[y * row_bytes..(y + 1) * row_bytes];
+        let dst_row = &mut premul[y * (stride as usize)..y * (stride as usize) + row_bytes];
+        for (src, dst) in src_row.chunks_exact(4).zip(dst_row.chunks_exact_mut(4)) {
+            let a = u32::from(src[3]);
+            let r = (u32::from(src[0]) * a + 127) / 255;
+            let g = (u32::from(src[1]) * a + 127) / 255;
+            let b = (u32::from(src[2]) * a + 127) / 255;
+            let pixel = (a << 24) | (r << 16) | (g << 8) | b;
+            dst.copy_from_slice(&pixel.to_ne_bytes());
+        }
+    }
+    cairo::ImageSurface::create_for_data(premul, cairo::Format::ARgb32, width, height, stride)
+}
+
+fn is_cjk_break_char(c: char) -> bool {
+    matches!(
+        u32::from(c),
+        0x3040..=0x30FF
+            | 0x31F0..=0x31FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xF900..=0xFAFF
+            | 0xFF00..=0xFFEF
+            | 0x20000..=0x2CEAF
+    )
+}
+
 /// The width of the widest word of the text of `layout`, which is not wrapped, in points.
 /// Words are what lies between spaces, where lines of a table cell mostly break, and each
 /// ideograph or kana is a word of its own, as lines of Chinese and Japanese break between
 /// any two of them.
 fn longest_word(layout: &pango::Layout) -> f64 {
-    use gtk::glib::{Unichar, UnicodeBreakType};
-
     let text = layout.text();
-    // The left and the right edge of the character at `index`.
     let edges = |index: usize| {
         let position = layout.index_to_pos(saturating_i32(index));
         let scale = f64::from(pango::SCALE);
@@ -1870,15 +1933,10 @@ fn longest_word(layout: &pango::Layout) -> f64 {
         last_right.max(first_right) - first_left.min(last_left)
     };
     let mut widest = 0.0_f64;
-    // The first and the last character of the word read so far.
     let mut word: Option<(usize, usize)> = None;
     for (index, c) in text.char_indices().chain([(text.len(), ' ')]) {
-        let break_type = c.break_type();
-        let alone = matches!(
-            break_type,
-            UnicodeBreakType::Ideographic | UnicodeBreakType::ConditionalJapaneseStarter
-        );
-        if c.is_whitespace() || break_type == UnicodeBreakType::ZeroWidthSpace || alone {
+        let alone = is_cjk_break_char(c);
+        if c.is_whitespace() || c == '\u{200B}' || alone {
             if let Some(read) = word.take() {
                 widest = widest.max(width(read));
             }
@@ -1934,9 +1992,8 @@ fn saturating_i32_points(points: f64) -> i32 {
     (points.max(1.0) * f64::from(pango::SCALE)) as i32
 }
 
-/// The colour of the title and the bar of an alert of `kind`, as in the light style of the HTML
-/// export. Not libadwaita's accent colours, which cannot be asked for off the main thread
-/// the PDF is set on.
+/// The color of the title and the bar of an alert of `kind`, matching the light style of the
+/// HTML export and computed independently of the UI thread.
 fn alert_color(kind: BlockQuoteKind) -> Rgb {
     let (red, green, blue) = match kind {
         BlockQuoteKind::Note => (0x04, 0x61, 0xbe),
@@ -2232,7 +2289,7 @@ mod tests {
         );
         // A column that wants little keeps its longest word whole while a long one wraps.
         let widths = column_widths(&[20.0, 60.0, 40.0], &[20.0, 300.0, 100.0], 200.0);
-        assert_eq!(widths[0], 20.0);
+        assert!((widths[0] - 20.0).abs() < 1e-9);
         assert!(widths[1] > 60.0 && widths[2] > 40.0);
         assert!((widths.iter().sum::<f64>() - 200.0).abs() < 1e-9);
         assert_eq!(
@@ -2274,12 +2331,14 @@ mod tests {
 
     #[test]
     fn renders_a_pdf_of_several_pages() {
+        use std::fmt::Write as _;
         let mut text =
             String::from("# Title\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\ncode\n```\n\n");
         for index in 0..200 {
-            text.push_str(&format!(
+            let _ = write!(
+                text,
                 "Paragraph {index} with [a link](https://example.com).\n\n"
-            ));
+            );
         }
         let (pdf, pages) = typeset(&text, &options()).expect("a PDF");
         assert!(pdf.starts_with(b"%PDF-"));

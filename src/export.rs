@@ -2,32 +2,16 @@
 //! so raw HTML is written again only as its text, its `<details>` elements and the styles it
 //! gives text, and link and image addresses are limited to safe schemes.
 
-use gtk::{gio, glib};
+use base64ct::{Base64, Encoding};
 use pulldown_cmark::{CodeBlockKind, Event, Tag, TagEnd};
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use crate::markdown::{self, CodeRun, CodeStyle, HtmlAlign, HtmlPart, HtmlStyle, OpenHtml};
+use crate::markdown::{
+    self, CodeRun, CodeStyle, HtmlAlign, HtmlPart, HtmlStyle, OpenHtml, url_has_scheme,
+};
 use crate::math;
-
-/// True when `url` carries an explicit URI scheme (`scheme:`), per the RFC 3986
-/// grammar (`ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ) ":"`). Scheme-relative,
-/// relative, and fragment references have no scheme.
-fn url_has_scheme(url: &str) -> bool {
-    let bytes = url.as_bytes();
-    if bytes.first().is_none_or(|c| !c.is_ascii_alphabetic()) {
-        return false;
-    }
-    for &c in bytes {
-        if c == b':' {
-            return true;
-        }
-        if !(c.is_ascii_alphanumeric() || matches!(c, b'+' | b'-' | b'.')) {
-            return false;
-        }
-    }
-    false
-}
 
 /// Whether a link/image URL is safe to emit into exported HTML. Allows the web
 /// and mail schemes plus any scheme-less (relative/anchor) reference; everything
@@ -84,11 +68,11 @@ fn end_tags(elements: Vec<Opened>) -> String {
 
 /// The end tags of the styles raw HTML left open, innermost first.
 fn close_styles(styles: &mut Vec<HtmlStyle>) -> String {
-    styles
-        .drain(..)
-        .rev()
-        .map(|style| format!("</{}>", style.element()))
-        .collect()
+    let mut out = String::new();
+    for style in styles.drain(..).rev() {
+        let _ = write!(out, "</{}>", style.element());
+    }
+    out
 }
 
 /// `text` as a quoted CSS string, which cannot end the string or the stylesheet around it.
@@ -96,7 +80,9 @@ fn css_string(text: &str) -> String {
     let mut out = String::from("\"");
     for c in text.chars() {
         match c {
-            '"' | '\\' | '<' | '>' | '\n' | '\r' => out.push_str(&format!("\\{:x} ", u32::from(c))),
+            '"' | '\\' | '<' | '>' | '\n' | '\r' => {
+                let _ = write!(out, "\\{:x} ", u32::from(c));
+            }
             _ => out.push(c),
         }
     }
@@ -120,13 +106,28 @@ pub struct Options {
     pub dark: Vec<Vec<CodeRun>>,
 }
 
-/// An image file as a `data:` URI, when it is an image.
+/// An image file as a `data:` URI, when it is a recognized image format.
 fn image_data_uri(path: &Path) -> Option<String> {
     let bytes = std::fs::read(path).ok()?;
-    let (content_type, _) = gio::content_type_guess(Some(path), Some(bytes.as_slice()));
-    let mime = gio::content_type_get_mime_type(&content_type)?;
-    mime.starts_with("image/")
-        .then(|| format!("data:{mime};base64,{}", glib::base64_encode(&bytes)))
+    let mime = guess_image_mime(path, &bytes)?;
+    Some(format!(
+        "data:{mime};base64,{}",
+        Base64::encode_string(&bytes)
+    ))
+}
+
+fn guess_image_mime(path: &Path, bytes: &[u8]) -> Option<&'static str> {
+    if let Ok(format) = image::guess_format(bytes) {
+        return Some(format.to_mime_type());
+    }
+    let ext = path.extension().and_then(|e| e.to_str())?;
+    if ext.eq_ignore_ascii_case("svg") {
+        let head = std::str::from_utf8(&bytes[..bytes.len().min(512)]).ok()?;
+        if head.contains("<svg") {
+            return Some("image/svg+xml");
+        }
+    }
+    None
 }
 
 /// The style of the run of `runs` that holds byte `offset`.
@@ -162,7 +163,7 @@ fn code_block_html(code: &str, info: &str, light: &[CodeRun], dark: &[CodeRun]) 
         let mut style = String::new();
         for (name, run) in [("--light", light), ("--dark", dark)] {
             if let Some((red, green, blue)) = run.and_then(|run| run.color) {
-                style.push_str(&format!("{name}:#{red:02x}{green:02x}{blue:02x};"));
+                let _ = write!(style, "{name}:#{red:02x}{green:02x}{blue:02x};");
             }
         }
         if light.is_some_and(|run| run.bold) {
@@ -174,7 +175,7 @@ fn code_block_html(code: &str, info: &str, light: &[CodeRun], dark: &[CodeRun]) 
         if style.is_empty() {
             html.push_str(&text);
         } else {
-            html.push_str(&format!("<span style=\"{style}\">{text}</span>"));
+            let _ = write!(html, "<span style=\"{style}\">{text}</span>");
         }
     }
     html.push_str("</code></pre>\n");
@@ -183,6 +184,7 @@ fn code_block_html(code: &str, info: &str, light: &[CodeRun], dark: &[CodeRun]) 
 
 /// A standalone HTML page of the document: images from its folder embedded, code coloured
 /// as in the preview, and a stylesheet of its own for the light and the dark appearance.
+#[expect(clippy::too_many_lines, reason = "stateful HTML exporter pass")]
 pub fn render_html(text: &str, options: &Options) -> String {
     let mut events = Vec::new();
     let mut code: Option<(String, String)> = None;
@@ -301,7 +303,7 @@ pub fn render_html(text: &str, options: &Options) -> String {
                         }
                         HtmlPart::BlockStart(_) | HtmlPart::BlockEnd { .. } => {}
                         HtmlPart::StyleStart(style) => {
-                            html.push_str(&format!("<{}>", style.element()));
+                            let _ = write!(html, "<{}>", style.element());
                             html_styles.push(*style);
                         }
                         // Elements have to nest: the styles opened inside the one that ends
@@ -311,10 +313,10 @@ pub fn render_html(text: &str, options: &Options) -> String {
                             {
                                 let inner = html_styles.split_off(index);
                                 for open in inner.iter().rev() {
-                                    html.push_str(&format!("</{}>", open.element()));
+                                    let _ = write!(html, "</{}>", open.element());
                                 }
                                 for open in &inner[1..] {
-                                    html.push_str(&format!("<{}>", open.element()));
+                                    let _ = write!(html, "<{}>", open.element());
                                     html_styles.push(*open);
                                 }
                             }
