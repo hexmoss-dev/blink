@@ -1,16 +1,18 @@
-//! Math written in LaTeX, typeset as KaTeX typesets it, into outlines the preview and the PDF
-//! draw with cairo and the HTML export writes as SVG.
+//! Math written in LaTeX, typeset with `KaTeX` metrics into vector outlines for
+//! the live preview (`RichDrawContext`), PDF export (`cairo`), and HTML export (SVG).
+
+use std::{cell::RefCell, collections::HashMap, fmt::Write, rc::Rc};
 
 use ab_glyph::{Font, FontRef, OutlineCurve};
-use gtk::{cairo, pango};
+use meridian_toolkit::{
+    RichDrawContext,
+    canvas::{Cap, FillRule, Join, PathElement, Point, Rect, Stroke},
+};
+use pangocairo::{cairo, pango};
 use ratex_font::FontId;
 use ratex_types::{Color, DisplayItem, MathStyle, PathCommand};
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::fmt::Write;
-use std::rc::Rc;
 
-/// How much larger math is set than the text around it, as KaTeX sets it.
+/// How much larger math is set than the text around it, matching `KaTeX`.
 const MATH_SCALE: f64 = 1.21;
 
 /// A piece of a path, in ems of the text around it, with y growing downwards from the
@@ -24,7 +26,7 @@ enum Segment {
     Close,
 }
 
-/// A filled or stroked path, in the colour the formula gives it, or else in the colour of
+/// A filled or stroked path, in the color the formula gives it, or else in the color of
 /// the text.
 #[derive(Debug)]
 struct Shape {
@@ -44,8 +46,6 @@ pub struct Formula {
     shapes: Vec<Shape>,
 }
 
-/// Formulas typeset so far, by their source and whether they are displayed, or `None` for
-/// those that do not typeset.
 type Typeset = HashMap<(String, bool), Option<Rc<Formula>>>;
 
 /// `latex` typeset in display style, as a block of its own, or in text style, in a line.
@@ -56,15 +56,13 @@ pub fn typeset(latex: &str, display: bool) -> Option<Rc<Formula>> {
         static TYPESET: RefCell<Typeset> = RefCell::new(HashMap::new());
     }
     TYPESET.with_borrow_mut(|typeset| {
-        // Each version of a formula being typed is kept, so the store is emptied now and then.
         if typeset.len() > 1000 {
             typeset.clear();
         }
         typeset
             .entry((latex.to_owned(), display))
             .or_insert_with(|| {
-                // The layout of formulas it was not tested on can panic. That is no reason to
-                // stop the application, and the formula is shown as its source.
+                // The layout of formulas it was not tested on can panic; fall back to source.
                 std::panic::catch_unwind(|| layout(latex, display))
                     .ok()
                     .flatten()
@@ -88,11 +86,8 @@ fn layout(latex: &str, display: bool) -> Option<Formula> {
         ..Default::default()
     };
     let list = ratex_layout::to_display_list(&ratex_layout::layout(&nodes, &options));
-    // The display list's y is measured from its top, where the baseline is at its height.
     let top = list.height;
     let mut shapes = Vec::new();
-    // How far the characters drawn in fonts of the system reach above and below the baseline,
-    // which KaTeX, not knowing them, gives the height of a lower-case letter.
     let (mut above, mut below) = (list.height, list.depth);
     for item in &list.items {
         let shape = match item {
@@ -104,23 +99,22 @@ fn layout(latex: &str, display: bool) -> Option<Formula> {
                 char_code,
                 color,
             } => Shape {
-                path: match glyph(*x, y - top, *scale, font, *char_code) {
-                    Some(path) => path,
-                    None => {
-                        let path = system_glyph(*x, y - top, *scale, font, *char_code)?;
-                        for segment in &path {
-                            let (Segment::Move(_, py)
-                            | Segment::Line(_, py)
-                            | Segment::Quad(_, _, _, py)
-                            | Segment::Cubic(_, _, _, _, _, py)) = *segment
-                            else {
-                                continue;
-                            };
-                            above = above.max(-py);
-                            below = below.max(py);
-                        }
-                        path
+                path: if let Some(path) = glyph(*x, y - top, *scale, font, *char_code) {
+                    path
+                } else {
+                    let path = system_glyph(*x, y - top, *scale, font, *char_code)?;
+                    for segment in &path {
+                        let (Segment::Move(_, py)
+                        | Segment::Line(_, py)
+                        | Segment::Quad(_, _, _, py)
+                        | Segment::Cubic(_, _, _, _, _, py)) = *segment
+                        else {
+                            continue;
+                        };
+                        above = above.max(-py);
+                        below = below.max(py);
                     }
+                    path
                 },
                 stroke: None,
                 color: own_color(color),
@@ -192,7 +186,6 @@ fn scaled(segment: Segment) -> Segment {
     }
 }
 
-/// A colour the formula sets, rather than the black it is laid out in by default.
 fn own_color(color: &Color) -> Option<(f64, f64, f64)> {
     (*color != Color::BLACK).then(|| (f64::from(color.r), f64::from(color.g), f64::from(color.b)))
 }
@@ -229,8 +222,6 @@ fn path_segment(command: PathCommand, x: f64, y: f64) -> Segment {
     }
 }
 
-/// The outline of the character `char_code` of the KaTeX font `font`, `scale` ems tall, with
-/// its origin at `(x, y)`. `None` if the font does not have it.
 fn glyph(x: f64, y: f64, scale: f64, font: &str, char_code: u32) -> Option<Vec<Segment>> {
     let id = FontId::parse(font)?;
     let bytes = ratex_katex_fonts::ttf_bytes(&format!("KaTeX_{}.ttf", id.as_str()))?;
@@ -240,7 +231,6 @@ fn glyph(x: f64, y: f64, scale: f64, font: &str, char_code: u32) -> Option<Vec<S
         return None;
     }
     let units = f64::from(face.units_per_em()?);
-    // Font units grow upwards.
     let point = |p: ab_glyph::Point| {
         (
             x + f64::from(p.x) * scale / units,
@@ -249,15 +239,14 @@ fn glyph(x: f64, y: f64, scale: f64, font: &str, char_code: u32) -> Option<Vec<S
     };
     let mut path = Vec::new();
     let mut last: Option<(f64, f64)> = None;
-    // A glyph without an outline, such as a space, draws nothing.
     let Some(outline) = face.outline(glyph_id) else {
         return Some(path);
     };
     for curve in &outline.curves {
         let (start, end) = match curve {
-            OutlineCurve::Line(from, to) => (point(*from), point(*to)),
-            OutlineCurve::Quad(from, _, to) => (point(*from), point(*to)),
-            OutlineCurve::Cubic(from, _, _, to) => (point(*from), point(*to)),
+            OutlineCurve::Line(from, to)
+            | OutlineCurve::Quad(from, _, to)
+            | OutlineCurve::Cubic(from, _, _, to) => (point(*from), point(*to)),
         };
         if last.is_none_or(|last| distance(last, start) > 1e-9) {
             if last.is_some() {
@@ -284,13 +273,8 @@ fn glyph(x: f64, y: f64, scale: f64, font: &str, char_code: u32) -> Option<Vec<S
     Some(path)
 }
 
-/// The size the outlines of characters of the system's fonts are made at, in units of the
-/// surface.
 const SYSTEM_GLYPH_SIZE: f64 = 1000.0;
 
-/// `latex` with a kern after each character that KaTeX's fonts do not have, as a Cyrillic
-/// letter in `\text{}`. KaTeX lays such a character out in a width of its guessing, and the
-/// kern makes up the width of the character in the font of the system it is drawn in.
 fn kern_missing_characters(latex: &str) -> String {
     thread_local! {
         static KERNS: RefCell<HashMap<char, Option<f64>>> = RefCell::new(HashMap::new());
@@ -298,8 +282,6 @@ fn kern_missing_characters(latex: &str) -> String {
     let kern = |character: char| {
         KERNS.with_borrow_mut(|kerns| {
             *kerns.entry(character).or_insert_with(|| {
-                // Laid out alone in math, or in text if math does not take it, as a symbol
-                // one of KaTeX's other fonts draws is laid out in math.
                 let options = ratex_layout::LayoutOptions::default();
                 let text = format!("\\text{{{character}}}");
                 let nodes = ratex_parser::parse(character.encode_utf8(&mut [0; 4]))
@@ -341,8 +323,6 @@ fn kern_missing_characters(latex: &str) -> String {
     kerned
 }
 
-/// A layout of `character` alone in `family` at [`SYSTEM_GLYPH_SIZE`], bold or italic, drawn
-/// on a context of its own, or `None` if no font has the character.
 fn system_layout(
     character: char,
     family: &str,
@@ -366,9 +346,6 @@ fn system_layout(
     (layout.unknown_glyphs_count() == 0).then_some((layout, cr))
 }
 
-/// The outline of the character `char_code` in a font of the system alike to the KaTeX font
-/// `font`, for a character none of KaTeX's fonts has, `scale` ems tall, with its origin at
-/// `(x, y)`. `None` if no font has it.
 fn system_glyph(x: f64, y: f64, scale: f64, font: &str, char_code: u32) -> Option<Vec<Segment>> {
     let character = char::from_u32(char_code)?;
     let id = FontId::parse(font)?;
@@ -417,6 +394,59 @@ fn distance(a: (f64, f64), b: (f64, f64)) -> f64 {
 }
 
 impl Formula {
+    /// Paints the formula directly onto a `RichText` inline box draw context,
+    /// anchored at `rect.x` and `draw.baseline()` scaled by `font_size`.
+    pub fn paint_rich(&self, draw: &mut RichDrawContext<'_>, rect: Rect, font_size: f32) {
+        let origin_x = rect.x;
+        let baseline_y = draw.baseline();
+        let default_color = draw.foreground();
+        let pt = |px: f64, py: f64| Point {
+            x: origin_x + px as f32 * font_size,
+            y: baseline_y + py as f32 * font_size,
+        };
+
+        for shape in &self.shapes {
+            if shape.path.is_empty() {
+                continue;
+            }
+            let elements: Vec<PathElement> = shape
+                .path
+                .iter()
+                .map(|segment| match *segment {
+                    Segment::Move(px, py) => PathElement::Move(pt(px, py)),
+                    Segment::Line(px, py) => PathElement::Line(pt(px, py)),
+                    Segment::Quad(cx, cy, px, py) => PathElement::Quadratic(pt(cx, cy), pt(px, py)),
+                    Segment::Cubic(ax, ay, bx, by, px, py) => {
+                        PathElement::Cubic(pt(ax, ay), pt(bx, by), pt(px, py))
+                    }
+                    Segment::Close => PathElement::Close,
+                })
+                .collect();
+            let color = shape.color.map_or(default_color, |(r, g, b)| {
+                [r as f32, g as f32, b as f32, default_color[3]]
+            });
+            match shape.stroke {
+                Some(width) => {
+                    draw.stroke_path(
+                        elements,
+                        Stroke {
+                            width: (width as f32 * font_size).max(0.5),
+                            cap: Cap::Butt,
+                            join: Join::Miter,
+                            miter_limit: 4.0,
+                            dashes: Vec::new(),
+                            dash_offset: 0.0,
+                            color,
+                        },
+                    );
+                }
+                None => {
+                    draw.fill_path(elements, FillRule::NonZero, color);
+                }
+            }
+        }
+    }
+
     /// Draw the formula on `cr` with the left end of its baseline at `(x, y)`, in text of
     /// `size` units and of `color`.
     pub fn draw(&self, cr: &cairo::Context, x: f64, y: f64, size: f64, color: (f64, f64, f64)) {
@@ -436,7 +466,6 @@ impl Formula {
                         cr.line_to(pen.0, pen.1);
                     }
                     Segment::Quad(cx, cy, px, py) => {
-                        // Cairo draws cubic curves, which a quadratic one is a case of.
                         let control = at(cx, cy);
                         let end = at(px, py);
                         cr.curve_to(
@@ -459,15 +488,12 @@ impl Formula {
             }
             let (red, green, blue) = shape.color.unwrap_or(color);
             cr.set_source_rgb(red, green, blue);
-            let _ = match shape.stroke {
-                Some(width) => {
-                    cr.set_line_width(width * size);
-                    cr.stroke()
-                }
-                None => {
-                    cr.set_fill_rule(cairo::FillRule::Winding);
-                    cr.fill()
-                }
+            let _ = if let Some(width) = shape.stroke {
+                cr.set_line_width(width * size);
+                cr.stroke()
+            } else {
+                cr.set_fill_rule(cairo::FillRule::Winding);
+                cr.fill()
             };
             if let Some((px, py)) = current {
                 cr.move_to(px, py);
@@ -475,7 +501,7 @@ impl Formula {
         }
     }
 
-    /// The formula as an inline SVG element in ems, drawn in the colour of the text around it,
+    /// The formula as an inline SVG element in ems, drawn in the color of the text around it,
     /// and read out as its source, `latex`.
     pub fn svg(&self, latex: &str) -> String {
         let height = self.ascent + self.descent;
@@ -492,13 +518,13 @@ impl Formula {
             number(-self.descent),
         );
         for shape in &self.shapes {
-            let mut data = String::new();
+            let mut path_data = String::new();
             for segment in &shape.path {
                 let _ = match *segment {
-                    Segment::Move(x, y) => write!(data, "M{} {}", number(x), number(y)),
-                    Segment::Line(x, y) => write!(data, "L{} {}", number(x), number(y)),
+                    Segment::Move(x, y) => write!(path_data, "M{} {}", number(x), number(y)),
+                    Segment::Line(x, y) => write!(path_data, "L{} {}", number(x), number(y)),
                     Segment::Quad(cx, cy, x, y) => write!(
-                        data,
+                        path_data,
                         "Q{} {} {} {}",
                         number(cx),
                         number(cy),
@@ -506,7 +532,7 @@ impl Formula {
                         number(y)
                     ),
                     Segment::Cubic(ax, ay, bx, by, x, y) => write!(
-                        data,
+                        path_data,
                         "C{} {} {} {} {} {}",
                         number(ax),
                         number(ay),
@@ -515,7 +541,7 @@ impl Formula {
                         number(x),
                         number(y)
                     ),
-                    Segment::Close => write!(data, "Z"),
+                    Segment::Close => write!(path_data, "Z"),
                 };
             }
             let paint = shape.color.map_or_else(
@@ -533,10 +559,10 @@ impl Formula {
             let _ = match shape.stroke {
                 Some(width) => write!(
                     svg,
-                    "<path d=\"{data}\" fill=\"none\" stroke=\"{paint}\" stroke-width=\"{}\"/>",
+                    "<path d=\"{path_data}\" fill=\"none\" stroke=\"{paint}\" stroke-width=\"{}\"/>",
                     number(width)
                 ),
-                None => write!(svg, "<path d=\"{data}\" fill=\"{paint}\"/>"),
+                None => write!(svg, "<path d=\"{path_data}\" fill=\"{paint}\"/>"),
             };
         }
         svg.push_str("</svg>");
@@ -544,7 +570,6 @@ impl Formula {
     }
 }
 
-/// `value` with no more decimals than drawing at any size needs.
 fn number(value: f64) -> String {
     let text = format!("{value:.4}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
@@ -567,7 +592,7 @@ mod tests {
     use super::{
         MATH_SCALE, SYSTEM_GLYPH_SIZE, kern_missing_characters, number, system_layout, typeset,
     };
-    use gtk::pango;
+    use pangocairo::pango;
 
     #[test]
     fn formulas_are_typeset_or_left_as_their_source() {
@@ -577,24 +602,20 @@ mod tests {
         assert!(inline.ascent < fraction.ascent);
         assert!(typeset(r"\frac{a}{", false).is_none());
         assert!(typeset(r"\notacommand", false).is_none());
-        // A letter none of KaTeX's fonts has is drawn in a font of the system, as wide as it is
-        // there, whichever font that is.
         let cyrillic = typeset(r"\text{П}", true).expect("Cyrillic text");
         let (layout, _) = system_layout('П', "Serif", false, false).expect("a Cyrillic font");
         let natural =
             f64::from(layout.extents().1.width()) / f64::from(pango::SCALE) / SYSTEM_GLYPH_SIZE;
         assert!((cyrillic.width - natural * MATH_SCALE).abs() < 0.01);
         assert!(cyrillic.shapes.iter().all(|shape| !shape.path.is_empty()));
-        // A capital letter reaches above the height KaTeX gives a letter it does not know.
         let small = typeset(r"\text{x}", true).expect("Latin text");
         assert!(cyrillic.ascent > small.ascent);
-        // A symbol one of KaTeX's fonts has is laid out without a kern.
         assert_eq!(kern_missing_characters("x ∈ ℕ, é"), "x ∈ ℕ, é");
         assert!(kern_missing_characters("П").starts_with("П\\kern{"));
     }
 
     #[test]
-    fn svg_draws_in_the_colour_of_the_text_and_reads_as_the_source() {
+    fn svg_draws_in_the_color_of_the_text_and_reads_as_the_source() {
         let svg = typeset("x^2", false).expect("a formula").svg("x^2 < \"y\"");
         assert!(svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"math\""));
         assert!(svg.contains("aria-label=\"x^2 &lt; &quot;y&quot;\""));

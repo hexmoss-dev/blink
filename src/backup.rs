@@ -4,7 +4,7 @@
 //! `$XDG_STATE_HOME/blink/backups/`: `{id}.toml` (metadata) and `{id}.content`
 //! (raw text). A per-process lockfile under `locks/`, which names the process that wrote
 //! it, distinguishes a crashed session's orphaned backup from one owned by another
-//! running instance. Pure logic with no GTK dependency; synchronous IO.
+//! running instance. UI-independent logic; synchronous IO.
 
 use crate::conflict::write_text_atomically;
 use serde::{Deserialize, Serialize};
@@ -119,8 +119,7 @@ pub fn content_hash(text: &str) -> u64 {
 
 pub fn system_time_to_secs(time: SystemTime) -> u64 {
     time.duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or(0)
+        .map_or(0, |duration| duration.as_secs())
 }
 
 pub fn now_secs() -> u64 {
@@ -132,8 +131,7 @@ pub fn new_instance_id() -> u64 {
     let pid = u64::from(std::process::id());
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos() as u64)
-        .unwrap_or(0);
+        .map_or(0, |duration| duration.as_nanos() as u64);
     pid.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(nanos)
 }
 
@@ -344,7 +342,7 @@ mod tests {
     }
 
     /// Records written before the content hash was dropped from them still load. The hash
-    /// was a u64, which TOML cannot hold above i64::MAX, so about half of such records
+    /// was a u64, which TOML cannot hold above `i64::MAX`, so about half of such records
     /// were never written at all.
     #[test]
     fn record_with_content_hash_still_loads() {

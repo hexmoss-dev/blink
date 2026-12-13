@@ -1,8 +1,7 @@
 //! Save durability and external-change detection.
 //!
-//! Pure logic with no GTK/GIO dependency so it can be unit tested. The GTK side
-//! (file monitor, dialogs) lives in the window and drives these primitives. File
-//! IO is synchronous; the window runs the writes on a worker thread.
+//! UI-independent logic so it can be unit tested directly. The application layer
+//! drives these primitives and runs writes on a worker thread.
 
 use std::fs;
 use std::io::{self, Write};

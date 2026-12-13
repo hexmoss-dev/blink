@@ -1,34 +1,100 @@
-mod application;
+mod app;
 mod backup;
 mod config;
 mod conflict;
-mod document;
-mod editor_view;
+mod doc;
 mod export;
 mod folder;
+mod i18n;
 mod markdown;
 mod math;
-mod math_view;
 mod pdf;
-mod preferences;
-mod preview_view;
-mod window;
+mod preview;
+mod syntax;
+#[cfg(test)]
+mod ui_tests;
 
-use adw::prelude::*;
-use gettextrs::{LocaleCategory, bind_textdomain_codeset, bindtextdomain, setlocale, textdomain};
-use gtk::{gio, glib};
+use std::process::ExitCode;
 
-fn main() -> glib::ExitCode {
-    // SAFETY: the first thing the program does; no thread has been started that could be
-    // reading the environment or the locale.
-    unsafe { setlocale(LocaleCategory::LcAll, "") };
-    bindtextdomain(config::GETTEXT_PACKAGE, config::LOCALEDIR).ok();
-    // GTK requires UTF-8 strings regardless of the locale's own charset.
-    bind_textdomain_codeset(config::GETTEXT_PACKAGE, "UTF-8").ok();
-    textdomain(config::GETTEXT_PACKAGE).ok();
+use meridian_toolkit::prelude::*;
+use tracing_subscriber::EnvFilter;
 
-    gio::resources_register_include!("blink.gresource").expect("resources bundled at build time");
-    glib::set_application_name("Blink");
+use crate::app::{BlinkApp, Msg};
 
-    application::BlinkApplication::new().run()
+fn main() -> ExitCode {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn")),
+        )
+        .init();
+
+    let locks_dir = backup::locks_dir();
+    let pid = std::process::id();
+    if let Err(err) = backup::create_lock(&locks_dir, pid) {
+        tracing::warn!("could not create backup lock: {err}");
+    }
+
+    let settings = config::Settings::load();
+    let about = About::default()
+        .icon(config::APP_ID)
+        .name("Blink")
+        .version(config::VERSION)
+        .developer("sachesi")
+        .license("GPL-3.0-or-later")
+        .website("https://github.com/meridian-de/blink")
+        .issues("https://github.com/meridian-de/blink/issues")
+        .comments(tr!("app-summary"))
+        .translators("sachesi <xsachesi@pm.me>");
+
+    let shortcuts = vec![
+        ShortcutSection::new(
+            tr!("shortcuts-documents"),
+            [
+                (tr!("new-document"), "<Control>n"),
+                (tr!("open-document"), "<Control>o"),
+                (tr!("open-folder"), "<Control><Shift>o"),
+                (tr!("save-document"), "<Control>s"),
+                (tr!("save-as"), "<Control><Shift>s"),
+            ],
+        ),
+        ShortcutSection::new(
+            tr!("shortcuts-editing"),
+            [
+                (tr!("shortcut-bold"), "<Control>b"),
+                (tr!("shortcut-italic"), "<Control>i"),
+                (tr!("shortcut-link"), "<Control>k"),
+                (tr!("find"), "<Control>f"),
+                (tr!("find-replace"), "<Control>h"),
+            ],
+        ),
+        ShortcutSection::new(
+            tr!("shortcuts-view"),
+            [
+                (tr!("mode-edit-tooltip"), "<Control>1"),
+                (tr!("mode-preview-tooltip"), "<Control>2"),
+                (tr!("mode-split-tooltip"), "<Control>3"),
+                (tr!("shortcut-next-tab"), "<Control>Tab"),
+                (tr!("shortcut-prev-tab"), "<Control><Shift>Tab"),
+                (tr!("shortcut-zoom-in"), "<Control>plus"),
+                (tr!("shortcut-zoom-out"), "<Control>minus"),
+                (tr!("shortcut-zoom-reset"), "<Control>0"),
+                (tr!("focus-mode"), "F11"),
+                (tr!("show-sidebar"), "F9"),
+                (tr!("preferences"), "<Control>comma"),
+            ],
+        ),
+    ];
+
+    let exit = Program::new(config::APP_ID)
+        .name("Blink")
+        .size(settings.window_width, settings.window_height)
+        .min_size(360, 294)
+        .maximized(settings.window_maximized)
+        .about(about)
+        .shortcuts(shortcuts)
+        .on_open(|targets| vec![Msg::OpenTargets(targets.to_vec())])
+        .run(BlinkApp::new);
+
+    backup::remove_lock(&locks_dir, pid);
+    exit
 }

@@ -1,5 +1,5 @@
 //! The Markdown files of an opened folder and of the folders below it, as the sidebar
-//! lists them. Pure logic with no GTK dependency; synchronous IO.
+//! lists them. Pure UI-independent logic; synchronous IO.
 
 use std::cmp::Ordering;
 use std::fs;
@@ -21,7 +21,7 @@ pub struct Entry {
     pub children: Option<Vec<Entry>>,
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Listing {
     pub entries: Vec<Entry>,
     /// Files past [`MAX_FILES`] were left out.
@@ -30,12 +30,8 @@ pub struct Listing {
     pub folders: Vec<PathBuf>,
 }
 
+#[cfg(test)]
 impl Listing {
-    /// What the sidebar shows, which a change to the folders walked alone leaves as it is.
-    pub fn shows_same(&self, other: &Listing) -> bool {
-        self.entries == other.entries && self.truncated == other.truncated
-    }
-
     /// Whether a file or folder appearing at `path` could change the listing: a Markdown
     /// file not listed yet, or a folder that would be walked.
     pub fn would_change_with(&self, path: &Path) -> bool {

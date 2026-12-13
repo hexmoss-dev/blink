@@ -4,33 +4,67 @@ version = "0.8.1"
 edition = "2024"
 rust-version = "1.95"
 authors = ["sachesi <xsachesi@pm.me>"]
-description = "A Markdown editor with a live preview, for GNOME"
+description = "Markdown editor with a live preview for the Meridian desktop"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/sachesi/blink"
-homepage = "https://github.com/sachesi/blink"
+repository = "https://github.com/meridian-de/blink"
+homepage = "https://github.com/meridian-de/blink"
 readme = "README.md"
 
+[[bin]]
+name = "blink"
+path = "src/main.rs"
+
 [dependencies]
-gtk = { package = "gtk4", version = "0.11", features = ["v4_20"] }
-adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
-sourceview5 = "0.11"
-pulldown-cmark = "0.13"
-emojis = "0.9"
-gettext-rs = { version = "0.8", features = ["gettext-system"] }
+ab_glyph = "0.2"
 async-channel = "2"
-serde = { version = "1", features = ["derive"] }
-toml = "1.1"
-pangocairo = "0.22"
+base64ct = { version = "1.8", features = ["alloc"] }
 cairo-rs = { version = "0.22", features = ["pdf", "v1_16"] }
-ratex-parser = "0.1.14"
-ratex-layout = "0.1.14"
-ratex-types = "0.1.14"
+emojis = "0.9"
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
+meridian-desktop = { path = "../meridian/crates/meridian-desktop", version = "0.3.0" }
+meridian-i18n = { path = "../meridian/crates/meridian-i18n", version = "0.3.0" }
+meridian-loop = { path = "../meridian/crates/meridian-loop", version = "0.3.0" }
+meridian-toolkit = { path = "../meridian/crates/meridian-toolkit", version = "0.3.0" }
+pango = { version = "0.22", features = ["v1_44"] }
+pangocairo = "0.22"
+percent-encoding = "2.3"
+pulldown-cmark = "0.13"
 ratex-font = "0.1.14"
 ratex-katex-fonts = "0.1.14"
-ab_glyph = "0.2"
+ratex-layout = "0.1.14"
+ratex-parser = "0.1.14"
+ratex-types = "0.1.14"
+serde = { version = "1", features = ["derive"] }
+syntect = { version = "5", default-features = false, features = ["default-fancy"] }
+toml = "1.1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
-[build-dependencies]
-glib-build-tools = "0.22"
+[dev-dependencies]
+fluent-syntax = "0.12"
+meridian-toolkit = { path = "../meridian/crates/meridian-toolkit", version = "0.3.0", features = ["testing"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
+must_use_candidate = "allow"
+cast_possible_truncation = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+struct_excessive_bools = "allow"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
 
 [profile.release]
 lto = "thin"

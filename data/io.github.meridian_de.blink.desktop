@@ -1,0 +1,16 @@
+[Desktop Entry]
+Name=Blink
+Name[uk]=Blink
+GenericName=Markdown Editor
+GenericName[uk]=Редактор Markdown
+Comment=Edit Markdown with a live preview
+Comment[uk]=Редагуйте Markdown із живим переглядом
+Exec=blink %U
+Icon=io.github.meridian_de.blink
+Terminal=false
+Type=Application
+Categories=Utility;TextEditor;
+Keywords=markdown;md;editor;text;preview;
+Keywords[uk]=markdown;md;editor;text;preview;редактор;текст;перегляд;
+StartupNotify=true
+MimeType=text/markdown;

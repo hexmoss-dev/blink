@@ -1,121 +1,295 @@
-//! Build-time constants, the settings and the values they take.
+//! Application identity, constants, and persistent user settings.
 
-use gtk::gio;
-use gtk::prelude::*;
-
-pub const APP_ID: &str = "io.github.sachesi.blink";
-pub const RESOURCE_PATH: &str = "/io/github/sachesi/blink";
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const GETTEXT_PACKAGE: &str = "blink";
-/// Where the compiled catalogues are installed; `just build` passes the prefix it will
-/// install to.
-pub const LOCALEDIR: &str = match option_env!("BLINK_LOCALEDIR") {
-    Some(dir) => dir,
-    None => "/usr/local/share/locale",
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
 };
 
-/// The widths the editor and the preview can be limited to, in pixels.
+use meridian_toolkit::style::Scheme;
+use serde::{Deserialize, Serialize};
+
+use crate::conflict::write_text_atomically;
+
+pub const APP_ID: &str = "io.github.meridian_de.blink";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Content column widths offered in menus and Preferences, in logical pixels.
 pub const CONTENT_WIDTHS: [i32; 4] = [700, 800, 900, 1000];
 
-/// A content width as it is shown in menus.
+/// Base editor and preview text size in points at zoom level 0.
+pub const BASE_FONT_SIZE: f32 = 11.0;
+pub const MIN_ZOOM: i32 = -5;
+pub const MAX_ZOOM: i32 = 21;
+pub const MAX_RECENT_FILES: usize = 10;
+pub const MAX_RECENT_FOLDERS: usize = 5;
+
+/// Appearance override stored in settings.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ColorScheme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ColorScheme {
+    pub const fn index(self) -> usize {
+        match self {
+            Self::System => 0,
+            Self::Light => 1,
+            Self::Dark => 2,
+        }
+    }
+
+    pub const fn from_index(index: usize) -> Self {
+        match index {
+            1 => Self::Light,
+            2 => Self::Dark,
+            _ => Self::System,
+        }
+    }
+
+    pub const fn resolve(self, session: Scheme) -> Scheme {
+        match self {
+            Self::System => session,
+            Self::Light => Scheme::Light,
+            Self::Dark => Scheme::Dark,
+        }
+    }
+}
+
+/// Persistent application settings saved as TOML under `$XDG_CONFIG_HOME/blink/settings.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub color_scheme: ColorScheme,
+    pub open_in_tabs: bool,
+    pub content_width: i32,
+    pub wrap_text: bool,
+    pub show_line_numbers: bool,
+    pub highlight_current_line: bool,
+    pub shade_alternate_lines: bool,
+    pub tab_width: usize,
+    pub zoom: i32,
+    pub text_font: String,
+    pub monospace_font: String,
+    pub recent_files: Vec<PathBuf>,
+    pub recent_folders: Vec<PathBuf>,
+    pub window_width: u32,
+    pub window_height: u32,
+    pub window_maximized: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            color_scheme: ColorScheme::System,
+            open_in_tabs: true,
+            content_width: 900,
+            wrap_text: true,
+            show_line_numbers: true,
+            highlight_current_line: true,
+            shade_alternate_lines: true,
+            tab_width: 4,
+            zoom: 0,
+            text_font: String::new(),
+            monospace_font: String::new(),
+            recent_files: Vec::new(),
+            recent_folders: Vec::new(),
+            window_width: 960,
+            window_height: 720,
+            window_maximized: false,
+        }
+    }
+}
+
+impl Settings {
+    pub fn load() -> Self {
+        Self::load_from(&settings_path())
+    }
+
+    pub fn load_from(path: &Path) -> Self {
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Self::default(),
+            Err(err) => {
+                tracing::warn!("failed to read settings {}: {err}", path.display());
+                return Self::default();
+            }
+        };
+        let mut settings: Self = match toml::from_str(&text) {
+            Ok(settings) => settings,
+            Err(err) => {
+                tracing::warn!("failed to parse settings {}: {err}", path.display());
+                return Self::default();
+            }
+        };
+        settings.clamp();
+        settings
+    }
+
+    pub fn save(&self) -> io::Result<()> {
+        self.save_to(&settings_path())
+    }
+
+    pub fn save_to(&self, path: &Path) -> io::Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let encoded = toml::to_string_pretty(self)
+            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+        write_text_atomically(path, encoded)
+    }
+
+    pub fn clamp(&mut self) {
+        let min_width = CONTENT_WIDTHS[0];
+        let max_width = CONTENT_WIDTHS[CONTENT_WIDTHS.len() - 1];
+        self.content_width = self.content_width.clamp(min_width, max_width);
+        self.tab_width = self.tab_width.clamp(1, 16);
+        self.zoom = self.zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+        self.window_width = self.window_width.max(360);
+        self.window_height = self.window_height.max(294);
+        self.recent_files.truncate(MAX_RECENT_FILES);
+        self.recent_folders.truncate(MAX_RECENT_FOLDERS);
+    }
+
+    pub fn editor_font_size(&self) -> f32 {
+        (BASE_FONT_SIZE + self.zoom as f32).clamp(6.0, 32.0)
+    }
+
+    pub fn preview_font_size(&self) -> f32 {
+        (15.0 + self.zoom as f32).clamp(9.0, 40.0)
+    }
+
+    pub fn optional_text_font(&self) -> Option<&str> {
+        (!self.text_font.trim().is_empty()).then_some(self.text_font.trim())
+    }
+
+    pub fn optional_monospace_font(&self) -> Option<&str> {
+        (!self.monospace_font.trim().is_empty()).then_some(self.monospace_font.trim())
+    }
+
+    pub fn export_text_font(&self) -> String {
+        self.optional_text_font()
+            .map_or_else(|| String::from("Sans"), str::to_owned)
+    }
+
+    pub fn export_monospace_font(&self) -> String {
+        self.optional_monospace_font()
+            .map_or_else(|| String::from("Monospace"), str::to_owned)
+    }
+
+    pub fn record_recent_file(&mut self, path: &Path) {
+        record_recent(&mut self.recent_files, path, MAX_RECENT_FILES);
+    }
+
+    pub fn record_recent_folder(&mut self, path: &Path) {
+        record_recent(&mut self.recent_folders, path, MAX_RECENT_FOLDERS);
+    }
+
+    pub fn content_width_index(&self) -> usize {
+        CONTENT_WIDTHS
+            .iter()
+            .position(|&width| width == self.content_width)
+            .unwrap_or(2)
+    }
+}
+
+fn record_recent(list: &mut Vec<PathBuf>, path: &Path, limit: usize) {
+    let entry = path.to_path_buf();
+    list.retain(|existing| existing != &entry);
+    list.insert(0, entry);
+    list.truncate(limit);
+}
+
+pub fn config_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("XDG_CONFIG_HOME")
+        && !dir.is_empty()
+    {
+        return PathBuf::from(dir).join("blink");
+    }
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    PathBuf::from(home).join(".config/blink")
+}
+
+pub fn settings_path() -> PathBuf {
+    config_dir().join("settings.toml")
+}
+
+/// A content width as shown in menus and Preferences.
 pub fn content_width_label(width: i32) -> String {
-    // Translators: a width in pixels
-    gettextrs::gettext("{} px").replacen("{}", &width.to_string(), 1)
-}
-
-/// The font setting of text, or of monospace text.
-pub fn font_key(monospace: bool) -> &'static str {
-    if monospace {
-        "monospace-font"
-    } else {
-        "text-font"
-    }
-}
-
-/// The family of the system's document font, or of its monospace font. A family that is
-/// not installed, as the Adwaita fonts often are not outside GNOME, gives way to the
-/// generic one, which Fontconfig always resolves; text would otherwise fall back to a
-/// proportional font, code included.
-pub fn system_font_family(monospace: bool) -> String {
-    let style_manager = adw::StyleManager::default();
-    let name = if monospace {
-        style_manager.monospace_font_name()
-    } else {
-        style_manager.document_font_name()
-    };
-    gtk::pango::FontDescription::from_string(&name)
-        .family()
-        .filter(|family| is_installed(family))
-        .map_or_else(
-            || String::from(if monospace { "Monospace" } else { "Sans" }),
-            |family| family.to_string(),
-        )
-}
-
-/// The font family of text, or of monospace text: the one picked in Preferences, or else
-/// the system's.
-pub fn font_family(settings: &gio::Settings, monospace: bool) -> String {
-    picked_font_family(&settings.string(font_key(monospace)), monospace)
-}
-
-/// `picked`, a family stored in the settings, or the system's while none is picked or the
-/// one picked is no longer installed.
-pub fn picked_font_family(picked: &str, monospace: bool) -> String {
-    if picked.is_empty() || !is_installed(picked) {
-        system_font_family(monospace)
-    } else {
-        picked.to_owned()
-    }
-}
-
-fn is_installed(family: &str) -> bool {
-    pangocairo::FontMap::default()
-        .list_families()
-        .iter()
-        .any(|installed| installed.name().eq_ignore_ascii_case(family))
-}
-
-/// The application's settings. Aborts when the schema is not installed; `just run` points
-/// GSettings at a compiled copy for running from the source tree.
-pub fn settings() -> gio::Settings {
-    gio::Settings::new(APP_ID)
+    crate::tr!("content-width-px", width = width)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{APP_ID, CONTENT_WIDTHS};
-    use gtk::gio;
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
-    /// The widths offered are the range the schema accepts, and its default is one of them.
+    fn unique_settings_path(tag: &str) -> PathBuf {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir()
+            .join(format!("blink-cfg-{tag}-{}-{suffix}", std::process::id()))
+            .join("settings.toml")
+    }
+
     #[test]
-    fn content_widths_match_the_schema() {
-        let source = gio::SettingsSchemaSource::from_directory(
-            concat!(env!("OUT_DIR"), "/schemas"),
-            None,
-            false,
-        )
-        .expect("schema compiled by build.rs");
-        let key = source
-            .lookup(APP_ID, false)
-            .expect("the application's schema")
-            .key("content-width");
-        let range = key.range();
-        let (kind, bounds) = (range.child_value(0), range.child_value(1).child_value(0));
-        assert_eq!(kind.str(), Some("range"));
-        assert_eq!(
-            (
-                bounds.child_value(0).get::<i32>(),
-                bounds.child_value(1).get::<i32>()
-            ),
-            (
-                CONTENT_WIDTHS.first().copied(),
-                CONTENT_WIDTHS.last().copied()
-            )
-        );
-        let default = key
-            .default_value()
-            .get::<i32>()
-            .expect("an integer default");
+    fn settings_round_trip_and_clamp() {
+        let path = unique_settings_path("roundtrip");
+        let mut settings = Settings {
+            color_scheme: ColorScheme::Dark,
+            open_in_tabs: false,
+            content_width: 1000,
+            wrap_text: false,
+            show_line_numbers: false,
+            highlight_current_line: false,
+            shade_alternate_lines: false,
+            tab_width: 2,
+            zoom: 4,
+            text_font: "Inter".to_owned(),
+            monospace_font: "JetBrains Mono".to_owned(),
+            recent_files: vec![PathBuf::from("/tmp/a.md")],
+            recent_folders: vec![PathBuf::from("/tmp/docs")],
+            window_width: 1200,
+            window_height: 800,
+            window_maximized: true,
+        };
+        settings.save_to(&path).unwrap();
+        let loaded = Settings::load_from(&path);
+        assert_eq!(loaded, settings);
+
+        settings.content_width = 5000;
+        settings.tab_width = 99;
+        settings.zoom = -99;
+        settings.clamp();
+        assert_eq!(settings.content_width, CONTENT_WIDTHS[3]);
+        assert_eq!(settings.tab_width, 16);
+        assert_eq!(settings.zoom, MIN_ZOOM);
+
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn default_content_width_is_in_offered_widths() {
+        let default = Settings::default().content_width;
         assert!(CONTENT_WIDTHS.contains(&default));
+    }
+
+    #[test]
+    fn recent_lists_deduplicate_and_cap() {
+        let mut settings = Settings::default();
+        for idx in 0..15 {
+            settings.record_recent_file(&PathBuf::from(format!("/docs/{idx}.md")));
+        }
+        assert_eq!(settings.recent_files.len(), MAX_RECENT_FILES);
+        assert_eq!(settings.recent_files[0], PathBuf::from("/docs/14.md"));
+
+        settings.record_recent_file(Path::new("/docs/10.md"));
+        assert_eq!(settings.recent_files[0], PathBuf::from("/docs/10.md"));
+        assert_eq!(settings.recent_files.len(), MAX_RECENT_FILES);
     }
 }
