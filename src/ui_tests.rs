@@ -6,11 +6,13 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use meridian_toolkit::testing::AppDriver;
+use meridian_toolkit::{App, CodePos, DragPhase, OpenTarget, testing::AppDriver};
 
 use crate::{
-    app::{BlinkApp, MAIN_WINDOW, Msg},
+    app::{AutosaveResult, BlinkApp, MAIN_WINDOW, Msg},
+    conflict::FileFingerprint,
     doc::{DiskConflict, ViewMode},
+    markdown,
 };
 
 fn unique_test_dir(tag: &str) -> PathBuf {
@@ -300,6 +302,380 @@ fn details_open_collapses_on_first_click_and_single_tab_shows_modified_title() {
     });
     driver.send(Msg::BufferChanged(MAIN_WINDOW, tab_id));
     assert!(driver.shows("• open-details.md"));
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+fn tab_titles(driver: &AppDriver<BlinkApp>, win_id: u64) -> Vec<String> {
+    driver.with(|app| {
+        let win = if win_id == MAIN_WINDOW {
+            app.main_window_open.then_some(&app.main_window)
+        } else {
+            app.extra_windows.iter().find(|w| w.id == win_id)
+        };
+        win.map(|w| w.tabs.iter().map(crate::doc::DocumentTab::title).collect())
+            .unwrap_or_default()
+    })
+}
+
+fn tab_ids(driver: &AppDriver<BlinkApp>, win_id: u64) -> Vec<u64> {
+    driver.with(|app| {
+        let win = if win_id == MAIN_WINDOW {
+            app.main_window_open.then_some(&app.main_window)
+        } else {
+            app.extra_windows.iter().find(|w| w.id == win_id)
+        };
+        win.map(|w| w.tabs.iter().map(|t| t.id).collect())
+            .unwrap_or_default()
+    })
+}
+
+#[test]
+fn tab_drag_reorder_within_window_preserves_ids_and_active_tab() {
+    let (mut driver, dir) = new_driver("tab-reorder");
+    for name in ["a.md", "b.md", "c.md"] {
+        let path = dir.join(name);
+        fs::write(&path, format!("# {name}\n")).unwrap();
+        driver.send(Msg::OpenFilePath(MAIN_WINDOW, path, false));
+    }
+    let ids_before = tab_ids(&driver, MAIN_WINDOW);
+    assert_eq!(tab_titles(&driver, MAIN_WINDOW), ["a.md", "b.md", "c.md"]);
+    assert_eq!(driver.with(|app| app.main_window.active_tab), 2);
+
+    driver.send(Msg::DragTab(MAIN_WINDOW, 0, DragPhase::Began));
+    driver.send(Msg::TabOver(MAIN_WINDOW, 3));
+    assert_eq!(tab_titles(&driver, MAIN_WINDOW), ["b.md", "c.md", "a.md"]);
+    assert_eq!(driver.with(|app| app.main_window.active_tab), 1);
+
+    driver.send(Msg::TabOver(MAIN_WINDOW, 3));
+    assert_eq!(tab_titles(&driver, MAIN_WINDOW), ["b.md", "c.md", "a.md"]);
+    driver.send(Msg::DragTab(MAIN_WINDOW, 0, DragPhase::Ended));
+
+    assert!(driver.with(|app| app.tab_drag.is_none()));
+    assert_eq!(
+        tab_ids(&driver, MAIN_WINDOW),
+        [ids_before[1], ids_before[2], ids_before[0]]
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn tab_drag_detach_to_new_window_and_reattach_cleans_up_empty_window() {
+    let (mut driver, dir) = new_driver("tab-detach");
+    for name in ["first.md", "second.md"] {
+        let path = dir.join(name);
+        fs::write(&path, format!("# {name}\n")).unwrap();
+        driver.send(Msg::OpenFilePath(MAIN_WINDOW, path, false));
+    }
+    assert_eq!(driver.window_count(), 1);
+
+    driver.send(Msg::DragTab(MAIN_WINDOW, 1, DragPhase::Began));
+    driver.send(Msg::DetachTab);
+    driver.send(Msg::DetachTab);
+
+    assert_eq!(driver.window_count(), 2);
+    assert_eq!(tab_titles(&driver, MAIN_WINDOW), ["first.md"]);
+    let detached_id = driver.with(|app| app.extra_windows[0].id);
+    assert_eq!(tab_titles(&driver, detached_id), ["second.md"]);
+    assert_eq!(
+        driver.with(|app| app.tab_drag.and_then(|d| d.detached)),
+        Some(detached_id)
+    );
+
+    driver.send(Msg::TabOver(MAIN_WINDOW, 0));
+    assert_eq!(driver.window_count(), 1);
+    assert_eq!(tab_titles(&driver, MAIN_WINDOW), ["second.md", "first.md"]);
+    assert_eq!(
+        driver.with(|app| app.tab_drag.and_then(|d| d.detached)),
+        None
+    );
+
+    driver.send(Msg::DetachTab);
+    driver.send(Msg::DragTab(MAIN_WINDOW, 1, DragPhase::Ended));
+    assert_eq!(driver.window_count(), 2);
+    assert!(driver.with(|app| app.tab_drag.is_none()));
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn tab_drag_cross_window_move_and_refused_rollback() {
+    let (mut driver, dir) = new_driver("tab-cross-rollback");
+    for name in ["a.md", "b.md"] {
+        let path = dir.join(name);
+        fs::write(&path, format!("# {name}\n")).unwrap();
+        driver.send(Msg::OpenFilePath(MAIN_WINDOW, path, false));
+    }
+    let c = dir.join("c.md");
+    fs::write(&c, "# c\n").unwrap();
+    driver.send(Msg::OpenFilePath(MAIN_WINDOW, c, true));
+    let other_id = driver.with(|app| app.extra_windows[0].id);
+    assert_eq!(driver.window_count(), 2);
+    assert_eq!(driver.with(|app| app.main_window.active_tab), 1);
+
+    driver.send(Msg::DragTab(MAIN_WINDOW, 0, DragPhase::Began));
+    driver.send(Msg::TabOver(other_id, 0));
+    assert_eq!(tab_titles(&driver, MAIN_WINDOW), ["b.md"]);
+    assert_eq!(tab_titles(&driver, other_id), ["a.md", "c.md"]);
+
+    driver.send(Msg::DragTab(MAIN_WINDOW, 0, DragPhase::Refused));
+    assert_eq!(tab_titles(&driver, MAIN_WINDOW), ["a.md", "b.md"]);
+    assert_eq!(driver.with(|app| app.main_window.active_tab), 1);
+    assert_eq!(tab_titles(&driver, other_id), ["c.md"]);
+    assert!(driver.with(|app| app.tab_drag.is_none()));
+
+    driver.send(Msg::DragTab(MAIN_WINDOW, 0, DragPhase::Began));
+    driver.send(Msg::DetachTab);
+    assert_eq!(driver.window_count(), 3);
+    driver.send(Msg::DragTab(MAIN_WINDOW, 0, DragPhase::Refused));
+    assert_eq!(driver.window_count(), 2);
+    assert_eq!(tab_titles(&driver, MAIN_WINDOW), ["a.md", "b.md"]);
+    assert_eq!(driver.with(|app| app.main_window.active_tab), 1);
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn closing_main_window_keeps_secondary_window_working_for_dialogs_and_targets() {
+    let (mut driver, dir) = new_driver("multi-win-close-main");
+    let a = dir.join("a.md");
+    let b = dir.join("b.md");
+    let c = dir.join("c.md");
+    fs::write(&a, "# A\n").unwrap();
+    fs::write(&b, "# B\n").unwrap();
+    fs::write(&c, "# C\n").unwrap();
+
+    driver.send(Msg::OpenFilePath(MAIN_WINDOW, a.clone(), false));
+    driver.send(Msg::OpenFilePath(MAIN_WINDOW, b, true));
+    let sec_id = driver.with(|app| app.extra_windows[0].id);
+    assert_eq!(driver.window_count(), 2);
+
+    driver.send(Msg::RequestCloseWindow(MAIN_WINDOW));
+    assert!(!driver.with(|app| app.main_window_open));
+    assert_eq!(driver.window_count(), 1);
+    assert!(driver.shows("b.md"));
+
+    driver.send(Msg::OpenPreferences);
+    assert!(driver.shows("Appearance"));
+    driver.send(Msg::ClosePreferences);
+
+    driver.send(Msg::OpenTargets(vec![
+        OpenTarget::Path(c),
+        OpenTarget::Path(a),
+    ]));
+    assert_eq!(tab_titles(&driver, sec_id), ["b.md", "c.md", "a.md"]);
+
+    driver.send(Msg::CloseActiveTab(sec_id));
+    assert_eq!(tab_titles(&driver, sec_id), ["b.md", "c.md"]);
+
+    driver.with(|app| app.extra_windows[0].tabs[0].handle.insert("dirty "));
+    driver.send(Msg::RequestCloseWindow(sec_id));
+    assert!(driver.shows("Unsaved Changes"));
+    driver.press("Cancel");
+    assert!(driver.with(|app| app.pending_close.is_none()));
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn file_drop_hover_and_drop_open_files_and_folders() {
+    let (mut driver, dir) = new_driver("file-drop");
+    let doc_path = dir.join("dropped.md");
+    let folder_path = dir.join("docs");
+    fs::create_dir_all(&folder_path).unwrap();
+    fs::write(&doc_path, "# Dropped\n").unwrap();
+    fs::write(folder_path.join("guide.md"), "# Guide\n").unwrap();
+
+    driver.send(Msg::DropHover(MAIN_WINDOW, true));
+    assert!(driver.with(|app| app.main_window.drop_hover));
+    driver.send(Msg::DropHover(MAIN_WINDOW, false));
+    assert!(!driver.with(|app| app.main_window.drop_hover));
+
+    let file_uri = meridian_desktop::exec::uri_of_path(&doc_path);
+    let folder_uri = meridian_desktop::exec::uri_of_path(&folder_path);
+    driver.send(Msg::DropHover(MAIN_WINDOW, true));
+    driver.send(Msg::DropFiles(MAIN_WINDOW, vec![file_uri, folder_uri]));
+
+    assert!(!driver.with(|app| app.main_window.drop_hover));
+    assert_eq!(tab_titles(&driver, MAIN_WINDOW), ["dropped.md"]);
+    assert!(driver.with(|app| app.main_window.sidebar_open));
+    assert!(driver.shows("guide.md"));
+
+    let mut unit = BlinkApp::new_for_test(driver.sender(), dir.join("unit-backups"));
+    assert!(App::update_changed(
+        &mut unit,
+        Msg::DropHover(MAIN_WINDOW, true)
+    ));
+    assert!(!App::update_changed(
+        &mut unit,
+        Msg::DropHover(MAIN_WINDOW, true)
+    ));
+    assert!(!App::update_changed(
+        &mut unit,
+        Msg::DragTab(MAIN_WINDOW, 0, DragPhase::Moved)
+    ));
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn autosave_completion_does_not_clear_modified_when_newer_edit_landed() {
+    let (mut driver, dir) = new_driver("autosave-race");
+    let path = dir.join("race.md");
+    fs::write(&path, "initial").unwrap();
+
+    driver.send(Msg::OpenFilePath(MAIN_WINDOW, path.clone(), false));
+    let (tab_id, v1, v2) = driver.with(|app| {
+        let tab = app.main_window.active().unwrap();
+        tab.handle.insert("v1 ");
+        let v1 = tab.handle.version();
+        tab.handle.insert("v2 ");
+        let v2 = tab.handle.version();
+        (tab.id, v1, v2)
+    });
+    let fp = FileFingerprint::read_from_path(&path).ok();
+
+    driver.send(Msg::AutosaveFinished {
+        tab_id,
+        path: path.clone(),
+        saved_version: v1,
+        outcome: AutosaveResult::Saved(fp),
+    });
+    assert!(
+        driver.with(|app| app.main_window.active().unwrap().is_modified()),
+        "stale autosave completion must keep newer edits marked modified"
+    );
+
+    driver.send(Msg::AutosaveFinished {
+        tab_id,
+        path,
+        saved_version: v2,
+        outcome: AutosaveResult::Saved(fp),
+    });
+    assert!(!driver.with(|app| app.main_window.active().unwrap().is_modified()));
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+fn large_sample_markdown() -> String {
+    use std::fmt::Write;
+    let mut content =
+        String::from("# Large Doc\n\nMath $x^2 + y^2$.\n\n```rust\nfn demo() {}\n```\n\n");
+    for idx in 0..200 {
+        let _ = writeln!(content, "Paragraph line {idx} with several words.");
+    }
+    content
+}
+
+#[test]
+fn cached_preview_and_subtitles_skip_work_on_cursor_moves() {
+    let (mut driver, dir) = new_driver("perf-cache-cursor");
+    let path = dir.join("large.md");
+    fs::write(&path, large_sample_markdown()).unwrap();
+
+    driver.send(Msg::OpenFilePath(MAIN_WINDOW, path, false));
+    let (tab_id, initial_compiles, initial_subtitles, initial_scans) = driver.with(|app| {
+        let tab = app.main_window.active().unwrap();
+        (
+            tab.id,
+            tab.preview_compile_count(),
+            app.main_window.subtitle_compute_count(),
+            tab.stats_lines_scanned(),
+        )
+    });
+    let initial_renders = crate::app::preview_render_count();
+    assert_eq!(initial_compiles, 1);
+
+    for col in 1..6 {
+        driver.with(|app| {
+            app.main_window.active().unwrap().handle.set_cursor(10, col);
+        });
+        driver.send(Msg::CursorMoved(tab_id));
+    }
+    driver.send(Msg::DropHover(MAIN_WINDOW, true));
+    driver.send(Msg::DropHover(MAIN_WINDOW, false));
+
+    let (scans, compiles, subtitles) = driver.with(|app| {
+        let tab = app.main_window.active().unwrap();
+        (
+            tab.stats_lines_scanned(),
+            tab.preview_compile_count(),
+            app.main_window.subtitle_compute_count(),
+        )
+    });
+    assert_eq!(scans - initial_scans, 0);
+    assert_eq!(compiles, initial_compiles);
+    assert_eq!(subtitles, initial_subtitles);
+    assert_eq!(crate::app::preview_render_count(), initial_renders);
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn incremental_stats_scans_only_edited_lines_and_copies_code() {
+    let (mut driver, dir) = new_driver("perf-cache-edit");
+    let path = dir.join("large.md");
+    fs::write(&path, large_sample_markdown()).unwrap();
+
+    driver.send(Msg::OpenFilePath(MAIN_WINDOW, path, false));
+    let (tab_id, initial_subtitles, initial_scans) = driver.with(|app| {
+        let tab = app.main_window.active().unwrap();
+        (
+            tab.id,
+            app.main_window.subtitle_compute_count(),
+            tab.stats_lines_scanned(),
+        )
+    });
+    let initial_renders = crate::app::preview_render_count();
+
+    driver.with(|app| {
+        let tab = app.main_window.active().unwrap();
+        tab.handle
+            .replace_range(CodePos::new(100, 0), CodePos::new(100, 0), "extra word ");
+    });
+    driver.send(Msg::BufferChanged(MAIN_WINDOW, tab_id));
+    let (scans_after_one, counts, exact_words, exact_chars, subtitles_after) = driver.with(|app| {
+        let tab = app.main_window.active().unwrap();
+        let text = tab.text();
+        (
+            tab.stats_lines_scanned(),
+            tab.word_and_char_counts(),
+            markdown::word_count(&text),
+            text.chars().count(),
+            app.main_window.subtitle_compute_count(),
+        )
+    });
+    assert_eq!(scans_after_one - initial_scans, 1);
+    assert_eq!(counts, (exact_words, exact_chars));
+    assert_eq!(subtitles_after, initial_subtitles);
+    assert_eq!(crate::app::preview_render_count(), initial_renders + 1);
+
+    driver.with(|app| {
+        let tab = app.main_window.active().unwrap();
+        tab.handle
+            .replace_range(CodePos::new(50, 4), CodePos::new(50, 4), "\n");
+    });
+    driver.send(Msg::BufferChanged(MAIN_WINDOW, tab_id));
+    let (scans_after_split, counts, exact_words, exact_chars) = driver.with(|app| {
+        let tab = app.main_window.active().unwrap();
+        let text = tab.text();
+        (
+            tab.stats_lines_scanned(),
+            tab.word_and_char_counts(),
+            markdown::word_count(&text),
+            text.chars().count(),
+        )
+    });
+    let split_delta = scans_after_split - scans_after_one;
+    assert!(
+        (1..=2).contains(&split_delta),
+        "scanned {split_delta} lines"
+    );
+    assert_eq!(counts, (exact_words, exact_chars));
+
+    driver.press("Copy Code");
+    assert_eq!(driver.clipboard_text(), Some("fn demo() {}"));
 
     let _ = fs::remove_dir_all(dir);
 }

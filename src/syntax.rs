@@ -26,10 +26,14 @@ use crate::markdown::{self, CodeRun, CodeStyle};
 const LIGHT_THEME: &str = "InspiredGitHub";
 const DARK_THEME: &str = "base16-ocean.dark";
 const CHECKPOINT_STRIDE: usize = 32;
-const MAX_CODE_BLOCK_CACHE: usize = 256;
+const MAX_CODE_BLOCK_CACHE: usize = 512;
 
 static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(SyntaxSet::load_defaults_newlines);
 static THEME_SET: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
+static LIGHT_HIGHLIGHTER: LazyLock<Highlighter<'static>> =
+    LazyLock::new(|| Highlighter::new(theme_for(false)));
+static DARK_HIGHLIGHTER: LazyLock<Highlighter<'static>> =
+    LazyLock::new(|| Highlighter::new(theme_for(true)));
 
 fn theme_for(dark: bool) -> &'static Theme {
     let name = if dark { DARK_THEME } else { LIGHT_THEME };
@@ -38,6 +42,58 @@ fn theme_for(dark: bool) -> &'static Theme {
         .get(name)
         .or_else(|| THEME_SET.themes.values().next())
         .expect("syntect default themes are compiled in")
+}
+
+fn cached_highlighter(dark: bool) -> &'static Highlighter<'static> {
+    if dark {
+        &DARK_HIGHLIGHTER
+    } else {
+        &LIGHT_HIGHLIGHTER
+    }
+}
+
+#[derive(Clone, Copy)]
+struct MarkdownPalette {
+    heading: [f32; 4],
+    fence: [f32; 4],
+    code: [f32; 4],
+    quote: [f32; 4],
+    marker: [f32; 4],
+    link_text: [f32; 4],
+    link_url: [f32; 4],
+    math: [f32; 4],
+    rule: [f32; 4],
+    strike: [f32; 4],
+}
+
+const LIGHT_PALETTE: MarkdownPalette = MarkdownPalette {
+    heading: [0.10, 0.36, 0.56, 1.0],
+    fence: [0.46, 0.32, 0.56, 1.0],
+    code: [0.58, 0.27, 0.16, 1.0],
+    quote: [0.34, 0.45, 0.38, 1.0],
+    marker: [0.09, 0.46, 0.49, 1.0],
+    link_text: [0.08, 0.46, 0.50, 1.0],
+    link_url: [0.42, 0.47, 0.54, 1.0],
+    math: [0.48, 0.28, 0.50, 1.0],
+    rule: [0.50, 0.54, 0.58, 1.0],
+    strike: [0.48, 0.51, 0.55, 1.0],
+};
+
+const DARK_PALETTE: MarkdownPalette = MarkdownPalette {
+    heading: [0.53, 0.76, 0.94, 1.0],
+    fence: [0.76, 0.62, 0.85, 1.0],
+    code: [0.90, 0.68, 0.50, 1.0],
+    quote: [0.60, 0.74, 0.64, 1.0],
+    marker: [0.44, 0.78, 0.80, 1.0],
+    link_text: [0.44, 0.78, 0.82, 1.0],
+    link_url: [0.62, 0.68, 0.74, 1.0],
+    math: [0.80, 0.64, 0.84, 1.0],
+    rule: [0.54, 0.58, 0.64, 1.0],
+    strike: [0.58, 0.62, 0.67, 1.0],
+};
+
+fn palette_for(dark: bool) -> &'static MarkdownPalette {
+    if dark { &DARK_PALETTE } else { &LIGHT_PALETTE }
 }
 
 /// Ordered candidate syntax tokens for a fenced-code info string.
@@ -87,13 +143,6 @@ pub fn resolve_syntax(info: &str) -> Option<&'static SyntaxReference> {
     })
 }
 
-fn markdown_syntax() -> &'static SyntaxReference {
-    SYNTAX_SET
-        .find_syntax_by_extension("md")
-        .or_else(|| SYNTAX_SET.find_syntax_by_token("markdown"))
-        .unwrap_or_else(|| SYNTAX_SET.find_syntax_plain_text())
-}
-
 fn style_to_code_span(range: Range<usize>, style: SyntectStyle) -> CodeSpan {
     let color = [
         f32::from(style.foreground.r) / 255.0,
@@ -121,7 +170,7 @@ pub fn highlight_code_runs(code: &str, info: &str, dark: bool) -> Vec<CodeRun> {
         .clone()
 }
 
-type CodeBlockCache = HashMap<(u64, String, bool), (String, Rc<Vec<CodeRun>>)>;
+type CodeBlockCache = HashMap<(u64, bool), (String, String, Rc<Vec<CodeRun>>)>;
 
 /// Highlights a fenced code block using a bounded thread-local cache so
 /// editing prose elsewhere in a document skips re-running `syntect` on
@@ -130,10 +179,10 @@ pub fn highlight_code_runs_cached(code: &str, info: &str, dark: bool) -> Rc<Vec<
     thread_local! {
         static CACHE: RefCell<CodeBlockCache> = RefCell::new(HashMap::new());
     }
-    let hash = text_hash(code);
-    let key = (hash, info.to_owned(), dark);
+    let key = (code_info_hash(code, info), dark);
     CACHE.with_borrow_mut(|cache| {
-        if let Some((cached_code, runs)) = cache.get(&key)
+        if let Some((cached_info, cached_code, runs)) = cache.get(&key)
+            && cached_info == info
             && cached_code == code
         {
             return Rc::clone(runs);
@@ -142,7 +191,7 @@ pub fn highlight_code_runs_cached(code: &str, info: &str, dark: bool) -> Rc<Vec<
         if cache.len() >= MAX_CODE_BLOCK_CACHE {
             cache.clear();
         }
-        cache.insert(key, (code.to_owned(), Rc::clone(&runs)));
+        cache.insert(key, (info.to_owned(), code.to_owned(), Rc::clone(&runs)));
         runs
     })
 }
@@ -153,7 +202,7 @@ fn compute_code_runs(code: &str, info: &str, dark: bool) -> Vec<CodeRun> {
     };
     let theme = theme_for(dark);
     let mut highlighter = HighlightLines::new(syntax, theme);
-    let mut runs = Vec::new();
+    let mut runs: Vec<CodeRun> = Vec::new();
     let mut offset = 0usize;
 
     for line in LinesWithEndings::from(code) {
@@ -164,14 +213,22 @@ fn compute_code_runs(code: &str, info: &str, dark: bool) -> Vec<CodeRun> {
         for (style, piece) in regions {
             let end = offset + piece.len();
             if !piece.is_empty() {
-                runs.push(CodeRun {
-                    range: offset..end,
-                    style: CodeStyle {
-                        color: Some((style.foreground.r, style.foreground.g, style.foreground.b)),
-                        bold: style.font_style.contains(FontStyle::BOLD),
-                        italic: style.font_style.contains(FontStyle::ITALIC),
-                    },
-                });
+                let code_style = CodeStyle {
+                    color: Some((style.foreground.r, style.foreground.g, style.foreground.b)),
+                    bold: style.font_style.contains(FontStyle::BOLD),
+                    italic: style.font_style.contains(FontStyle::ITALIC),
+                };
+                if let Some(last) = runs.last_mut()
+                    && last.range.end == offset
+                    && last.style == code_style
+                {
+                    last.range.end = end;
+                } else {
+                    runs.push(CodeRun {
+                        range: offset..end,
+                        style: code_style,
+                    });
+                }
             }
             offset = end;
         }
@@ -179,9 +236,10 @@ fn compute_code_runs(code: &str, info: &str, dark: bool) -> Vec<CodeRun> {
     runs
 }
 
-fn text_hash(text: &str) -> u64 {
+fn code_info_hash(code: &str, info: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
-    text.hash(&mut hasher);
+    info.hash(&mut hasher);
+    code.hash(&mut hasher);
     hasher.finish()
 }
 
@@ -218,10 +276,21 @@ pub fn code_highlights_for_document(text: &str, dark: bool) -> Vec<Vec<CodeRun>>
     blocks
 }
 
-#[derive(Clone)]
-struct LineCheckpoint {
-    parse: ParseState,
-    highlight: HighlightState,
+#[derive(Clone, Default)]
+enum BlockState {
+    #[default]
+    Normal,
+    MathBlock,
+    FencePlain {
+        marker: u8,
+        len: usize,
+    },
+    FenceCode {
+        marker: u8,
+        len: usize,
+        parse: ParseState,
+        scopes: ScopeStack,
+    },
 }
 
 #[derive(Default)]
@@ -230,10 +299,10 @@ struct HighlighterCache {
     line_count: usize,
     dark_mode: bool,
     line_versions: Vec<u64>,
-    checkpoints: Vec<LineCheckpoint>,
+    checkpoints: Vec<BlockState>,
     window_start: usize,
     window_spans: Vec<Vec<CodeSpan>>,
-    end_state: Option<(usize, LineCheckpoint)>,
+    end_state: Option<(usize, BlockState)>,
     #[cfg(test)]
     parsed_lines: usize,
 }
@@ -250,16 +319,9 @@ impl HighlighterCache {
         self.end_state = None;
     }
 
-    fn ensure_root_checkpoint(
-        &mut self,
-        syntax: &'static SyntaxReference,
-        highlighter: &Highlighter<'_>,
-    ) {
+    fn ensure_root_checkpoint(&mut self) {
         if self.checkpoints.is_empty() {
-            self.checkpoints.push(LineCheckpoint {
-                parse: ParseState::new(syntax),
-                highlight: HighlightState::new(highlighter, ScopeStack::new()),
-            });
+            self.checkpoints.push(BlockState::Normal);
         }
     }
 
@@ -273,16 +335,10 @@ impl HighlighterCache {
         shared
     }
 
-    fn rewind_for_edit(
-        &mut self,
-        dirty_from: usize,
-        start_visible: usize,
-        syntax: &'static SyntaxReference,
-        highlighter: &Highlighter<'_>,
-    ) -> usize {
+    fn rewind_for_edit(&mut self, dirty_from: usize, start_visible: usize) -> usize {
         let keep = (dirty_from / CHECKPOINT_STRIDE) + 1;
         self.checkpoints.truncate(keep);
-        self.ensure_root_checkpoint(syntax, highlighter);
+        self.ensure_root_checkpoint();
         let resume_line = (self.checkpoints.len() - 1) * CHECKPOINT_STRIDE;
         resume_line.min(start_visible) / CHECKPOINT_STRIDE
     }
@@ -310,32 +366,22 @@ impl HighlighterCache {
         buffer: &CodeBuffer,
         lines: Range<usize>,
         collect_from: usize,
-        state: &mut LineCheckpoint,
-        highlighter: &Highlighter<'_>,
+        state: &mut BlockState,
+        dark_mode: bool,
         out_spans: &mut Vec<Vec<CodeSpan>>,
     ) {
         let mut line_buf = String::new();
         for idx in lines {
             let text = buffer.line(idx).unwrap_or("");
-            let spans = MarkdownHighlighter::highlight_with_states(
-                text,
-                &mut line_buf,
-                &mut state.parse,
-                &mut state.highlight,
-                highlighter,
-                idx >= collect_from,
-            );
+            let spans =
+                highlight_markdown_line(text, &mut line_buf, state, dark_mode, idx >= collect_from);
             #[cfg(test)]
             {
                 self.parsed_lines += 1;
             }
             let next_line = idx + 1;
             if next_line.is_multiple_of(CHECKPOINT_STRIDE) {
-                self.store_checkpoint(
-                    next_line / CHECKPOINT_STRIDE,
-                    &state.parse,
-                    &state.highlight,
-                );
+                self.store_checkpoint(next_line / CHECKPOINT_STRIDE, state);
             }
             if idx >= self.line_versions.len() {
                 self.line_versions
@@ -352,7 +398,7 @@ impl HighlighterCache {
         buffer: &CodeBuffer,
         anchor_idx: usize,
         visible: Range<usize>,
-        highlighter: &Highlighter<'_>,
+        dark_mode: bool,
     ) {
         let anchor_line = anchor_idx * CHECKPOINT_STRIDE;
         let mut state = self.checkpoints[anchor_idx].clone();
@@ -362,7 +408,7 @@ impl HighlighterCache {
             anchor_line..visible.end,
             visible.start,
             &mut state,
-            highlighter,
+            dark_mode,
             &mut spans,
         );
         self.window_start = visible.start;
@@ -370,12 +416,7 @@ impl HighlighterCache {
         self.end_state = Some((visible.end, state));
     }
 
-    fn scroll_window(
-        &mut self,
-        buffer: &CodeBuffer,
-        visible: Range<usize>,
-        highlighter: &Highlighter<'_>,
-    ) {
+    fn scroll_window(&mut self, buffer: &CodeBuffer, visible: Range<usize>, dark_mode: bool) {
         let prev_start = self.window_start;
         let prev_end = prev_start + self.window_spans.len();
         if visible.start >= prev_start && visible.end <= prev_end {
@@ -394,7 +435,7 @@ impl HighlighterCache {
                 prev_end..visible.end,
                 prev_end,
                 &mut state,
-                highlighter,
+                dark_mode,
                 &mut spans,
             );
             self.window_start = visible.start;
@@ -412,7 +453,7 @@ impl HighlighterCache {
                 anchor_line..prev_start,
                 visible.start,
                 &mut state,
-                highlighter,
+                dark_mode,
                 &mut spans,
             );
             let overlap = visible.end - prev_start;
@@ -425,26 +466,427 @@ impl HighlighterCache {
             return;
         }
         let anchor_idx = (visible.start / CHECKPOINT_STRIDE).min(self.checkpoints.len() - 1);
-        self.advance_window(buffer, anchor_idx, visible, highlighter);
+        self.advance_window(buffer, anchor_idx, visible, dark_mode);
     }
 
-    fn store_checkpoint(&mut self, slot: usize, parse: &ParseState, highlight: &HighlightState) {
-        let snap = LineCheckpoint {
-            parse: parse.clone(),
-            highlight: highlight.clone(),
-        };
+    fn store_checkpoint(&mut self, slot: usize, state: &BlockState) {
         if slot < self.checkpoints.len() {
-            self.checkpoints[slot] = snap;
+            self.checkpoints[slot] = state.clone();
         } else {
             debug_assert_eq!(slot, self.checkpoints.len());
-            self.checkpoints.push(snap);
+            self.checkpoints.push(state.clone());
         }
     }
 }
 
+fn leading_spaces(bytes: &[u8]) -> usize {
+    bytes.iter().take(4).take_while(|&&b| b == b' ').count()
+}
+
+fn parse_fence_open(line: &str) -> Option<(u8, usize, &str)> {
+    let bytes = line.as_bytes();
+    let indent = leading_spaces(bytes);
+    if indent > 3 || indent >= bytes.len() {
+        return None;
+    }
+    let marker = bytes[indent];
+    if marker != b'`' && marker != b'~' {
+        return None;
+    }
+    let len = bytes[indent..].iter().take_while(|&&b| b == marker).count();
+    if len < 3 {
+        return None;
+    }
+    let info = line[indent + len..].trim();
+    if marker == b'`' && info.contains('`') {
+        return None;
+    }
+    Some((marker, len, info))
+}
+
+fn is_fence_close(line: &str, marker: u8, min_len: usize) -> bool {
+    let bytes = line.as_bytes();
+    let indent = leading_spaces(bytes);
+    if indent > 3 || indent >= bytes.len() || bytes[indent] != marker {
+        return false;
+    }
+    let count = bytes[indent..].iter().take_while(|&&b| b == marker).count();
+    count >= min_len && line[indent + count..].trim().is_empty()
+}
+
+fn is_thematic_break(line: &str) -> bool {
+    let trimmed = line.trim();
+    let mut marker: Option<u8> = None;
+    let mut count = 0usize;
+    for &b in trimmed.as_bytes() {
+        if b == b' ' || b == b'\t' {
+            continue;
+        }
+        if matches!(b, b'-' | b'*' | b'_') && marker.is_none_or(|m| m == b) {
+            marker = Some(b);
+            count += 1;
+        } else {
+            return false;
+        }
+    }
+    count >= 3
+}
+
+fn highlight_markdown_line(
+    line: &str,
+    with_nl: &mut String,
+    state: &mut BlockState,
+    dark_mode: bool,
+    collect_spans: bool,
+) -> Vec<CodeSpan> {
+    let palette = palette_for(dark_mode);
+    match state {
+        BlockState::Normal => highlight_normal_line(line, state, palette, collect_spans),
+        BlockState::MathBlock => {
+            if line.trim() == "$$" {
+                *state = BlockState::Normal;
+            }
+            if collect_spans && !line.is_empty() {
+                vec![CodeSpan::new(0..line.len()).color(palette.math)]
+            } else {
+                Vec::new()
+            }
+        }
+        BlockState::FencePlain { marker, len } => {
+            if is_fence_close(line, *marker, *len) {
+                *state = BlockState::Normal;
+                return if collect_spans && !line.is_empty() {
+                    vec![CodeSpan::new(0..line.len()).color(palette.fence)]
+                } else {
+                    Vec::new()
+                };
+            }
+            if collect_spans && !line.is_empty() {
+                vec![CodeSpan::new(0..line.len()).color(palette.code)]
+            } else {
+                Vec::new()
+            }
+        }
+        BlockState::FenceCode {
+            marker,
+            len,
+            parse,
+            scopes,
+        } => {
+            if is_fence_close(line, *marker, *len) {
+                *state = BlockState::Normal;
+                return if collect_spans && !line.is_empty() {
+                    vec![CodeSpan::new(0..line.len()).color(palette.fence)]
+                } else {
+                    Vec::new()
+                };
+            }
+            highlight_syntect_line(line, with_nl, parse, scopes, dark_mode, collect_spans)
+        }
+    }
+}
+
+fn highlight_normal_line(
+    line: &str,
+    state: &mut BlockState,
+    palette: &MarkdownPalette,
+    collect_spans: bool,
+) -> Vec<CodeSpan> {
+    if let Some((marker, len, info)) = parse_fence_open(line) {
+        *state = match resolve_syntax(info) {
+            Some(syntax) => BlockState::FenceCode {
+                marker,
+                len,
+                parse: ParseState::new(syntax),
+                scopes: ScopeStack::new(),
+            },
+            None => BlockState::FencePlain { marker, len },
+        };
+        return if collect_spans && !line.is_empty() {
+            vec![CodeSpan::new(0..line.len()).color(palette.fence)]
+        } else {
+            Vec::new()
+        };
+    }
+    if line.trim() == "$$" {
+        *state = BlockState::MathBlock;
+        return if collect_spans && !line.is_empty() {
+            vec![CodeSpan::new(0..line.len()).color(palette.math)]
+        } else {
+            Vec::new()
+        };
+    }
+    if !collect_spans || line.is_empty() {
+        return Vec::new();
+    }
+    scan_markdown_prose(line, palette)
+}
+
+fn scan_markdown_prose(line: &str, palette: &MarkdownPalette) -> Vec<CodeSpan> {
+    let bytes = line.as_bytes();
+    let indent = leading_spaces(bytes);
+    if indent <= 3 && indent < bytes.len() && bytes[indent] == b'#' {
+        let hashes = bytes[indent..].iter().take_while(|&&b| b == b'#').count();
+        if (1..=6).contains(&hashes)
+            && bytes
+                .get(indent + hashes)
+                .is_none_or(|&b| b == b' ' || b == b'\t')
+        {
+            return vec![CodeSpan::new(0..line.len()).color(palette.heading).bold()];
+        }
+    }
+    if is_thematic_break(line) {
+        return vec![CodeSpan::new(0..line.len()).color(palette.rule)];
+    }
+
+    let mut spans = Vec::new();
+    let body_start = scan_line_prefix(line, palette, &mut spans);
+    scan_inline(line, body_start, palette, &mut spans);
+    spans
+}
+
+fn scan_line_prefix(line: &str, palette: &MarkdownPalette, spans: &mut Vec<CodeSpan>) -> usize {
+    let bytes = line.as_bytes();
+    let mut pos = bytes
+        .iter()
+        .take_while(|&&b| b == b' ' || b == b'\t')
+        .count();
+    if pos < bytes.len() && bytes[pos] == b'>' {
+        let end = (pos + 1).min(bytes.len());
+        spans.push(CodeSpan::new(pos..end).color(palette.quote).bold());
+        pos = end;
+        if bytes.get(pos) == Some(&b' ') {
+            pos += 1;
+        }
+        if pos < line.len() {
+            spans.push(CodeSpan::new(pos..line.len()).color(palette.quote).italic());
+        }
+        return line.len();
+    }
+    if let Some(marker_end) = scan_list_marker(bytes, pos) {
+        spans.push(CodeSpan::new(pos..marker_end).color(palette.marker).bold());
+        return marker_end;
+    }
+    pos
+}
+
+fn scan_list_marker(bytes: &[u8], pos: usize) -> Option<usize> {
+    let first = *bytes.get(pos)?;
+    if matches!(first, b'-' | b'*' | b'+') && matches!(bytes.get(pos + 1), Some(b' ' | b'\t')) {
+        let after = pos + 2;
+        if bytes.get(after..after + 4).is_some_and(|box_s| {
+            box_s[0] == b'['
+                && matches!(box_s[1], b' ' | b'x' | b'X')
+                && box_s[2] == b']'
+                && box_s[3] == b' '
+        }) {
+            return Some(after + 3);
+        }
+        return Some(pos + 1);
+    }
+    if first.is_ascii_digit() {
+        let mut end = pos;
+        while end < bytes.len() && bytes[end].is_ascii_digit() {
+            end += 1;
+        }
+        if matches!(bytes.get(end), Some(b'.' | b')'))
+            && matches!(bytes.get(end + 1), Some(b' ' | b'\t'))
+        {
+            return Some(end + 1);
+        }
+    }
+    None
+}
+
+fn scan_inline(line: &str, mut pos: usize, palette: &MarkdownPalette, spans: &mut Vec<CodeSpan>) {
+    let bytes = line.as_bytes();
+    let len = bytes.len();
+    while pos < len {
+        match bytes[pos] {
+            b'\\' => pos = (pos + 2).min(len),
+            b'`' => pos = scan_code_span(bytes, pos, palette, spans),
+            b'$' => pos = scan_math_span(bytes, pos, palette, spans),
+            b'[' | b'!' => pos = scan_link_span(bytes, pos, palette, spans),
+            b'*' | b'_' | b'~' => pos = scan_delim_span(bytes, pos, palette, spans),
+            _ => pos += 1,
+        }
+    }
+}
+
+fn scan_code_span(
+    bytes: &[u8],
+    start: usize,
+    palette: &MarkdownPalette,
+    spans: &mut Vec<CodeSpan>,
+) -> usize {
+    let ticks = bytes[start..].iter().take_while(|&&b| b == b'`').count();
+    let mut cur = start + ticks;
+    while cur < bytes.len() {
+        if bytes[cur] == b'`' {
+            let run = bytes[cur..].iter().take_while(|&&b| b == b'`').count();
+            if run == ticks {
+                let end = cur + run;
+                spans.push(CodeSpan::new(start..end).color(palette.code));
+                return end;
+            }
+            cur += run;
+        } else {
+            cur += 1;
+        }
+    }
+    start + ticks
+}
+
+fn scan_math_span(
+    bytes: &[u8],
+    start: usize,
+    palette: &MarkdownPalette,
+    spans: &mut Vec<CodeSpan>,
+) -> usize {
+    let double = bytes.get(start + 1) == Some(&b'$');
+    let delim = if double { 2 } else { 1 };
+    let mut cur = start + delim;
+    while cur < bytes.len() {
+        if bytes[cur] == b'\\' {
+            cur += 2;
+            continue;
+        }
+        if bytes[cur] == b'$' && (!double || bytes.get(cur + 1) == Some(&b'$')) {
+            let end = cur + delim;
+            spans.push(CodeSpan::new(start..end).color(palette.math));
+            return end;
+        }
+        cur += 1;
+    }
+    start + delim
+}
+
+fn scan_link_span(
+    bytes: &[u8],
+    start: usize,
+    palette: &MarkdownPalette,
+    spans: &mut Vec<CodeSpan>,
+) -> usize {
+    let open_bracket = if bytes[start] == b'!' {
+        if bytes.get(start + 1) != Some(&b'[') {
+            return start + 1;
+        }
+        start + 1
+    } else {
+        start
+    };
+    let Some(rel_close) = bytes[open_bracket + 1..].iter().position(|&b| b == b']') else {
+        return open_bracket + 1;
+    };
+    let close_bracket = open_bracket + 1 + rel_close;
+    if bytes.get(close_bracket + 1) != Some(&b'(') {
+        return open_bracket + 1;
+    }
+    let Some(rel_paren) = bytes[close_bracket + 2..].iter().position(|&b| b == b')') else {
+        return open_bracket + 1;
+    };
+    let close_paren = close_bracket + 2 + rel_paren;
+    spans.push(CodeSpan::new(start..close_bracket + 1).color(palette.link_text));
+    spans.push(
+        CodeSpan::new(close_bracket + 1..close_paren + 1)
+            .color(palette.link_url)
+            .italic(),
+    );
+    close_paren + 1
+}
+
+fn scan_delim_span(
+    bytes: &[u8],
+    start: usize,
+    palette: &MarkdownPalette,
+    spans: &mut Vec<CodeSpan>,
+) -> usize {
+    let ch = bytes[start];
+    let doubled = bytes.get(start + 1) == Some(&ch);
+    let width = if doubled { 2 } else { 1 };
+    if ch == b'~' && !doubled {
+        return start + 1;
+    }
+    let mut cur = start + width;
+    if cur >= bytes.len() || bytes[cur] == b' ' {
+        return start + width;
+    }
+    while cur + width <= bytes.len() {
+        if bytes[cur] == b'\\' {
+            cur += 2;
+            continue;
+        }
+        if bytes[cur] == ch && (!doubled || bytes[cur + 1] == ch) && bytes[cur - 1] != b' ' {
+            let end = cur + width;
+            let span = if ch == b'~' {
+                CodeSpan::new(start..end).color(palette.strike)
+            } else if doubled {
+                CodeSpan::new(start..end).bold()
+            } else {
+                CodeSpan::new(start..end).italic()
+            };
+            spans.push(span);
+            return end;
+        }
+        cur += 1;
+    }
+    start + width
+}
+
+fn highlight_syntect_line(
+    line_text: &str,
+    with_nl: &mut String,
+    parse: &mut ParseState,
+    scopes: &mut ScopeStack,
+    dark_mode: bool,
+    collect_spans: bool,
+) -> Vec<CodeSpan> {
+    with_nl.clear();
+    with_nl.push_str(line_text);
+    with_nl.push('\n');
+    let Ok(ops) = parse.parse_line(with_nl, &SYNTAX_SET) else {
+        return Vec::new();
+    };
+    if !collect_spans {
+        for (_, op) in ops {
+            let _ = scopes.apply(&op);
+        }
+        return Vec::new();
+    }
+    let highlighter = cached_highlighter(dark_mode);
+    let mut hl_state = HighlightState::new(highlighter, scopes.clone());
+    let iter =
+        syntect::highlighting::HighlightIterator::new(&mut hl_state, &ops, with_nl, highlighter);
+    let mut spans = Vec::new();
+    let mut pending: Option<(Range<usize>, SyntectStyle)> = None;
+    let mut offset = 0usize;
+    let max_len = line_text.len();
+    for (style, piece) in iter {
+        let start = offset.min(max_len);
+        let end = (offset + piece.len()).min(max_len);
+        offset += piece.len();
+        if start >= end {
+            continue;
+        }
+        if let Some((range, prev_style)) = pending.as_mut()
+            && range.end == start
+            && prev_style.foreground == style.foreground
+            && prev_style.font_style == style.font_style
+        {
+            range.end = end;
+        } else if let Some((range, prev_style)) = pending.replace((start..end, style)) {
+            spans.push(style_to_code_span(range, prev_style));
+        }
+    }
+    if let Some((range, prev_style)) = pending {
+        spans.push(style_to_code_span(range, prev_style));
+    }
+    *scopes = hl_state.path;
+    spans
+}
+
 /// Markdown syntax highlighter for `meridian_toolkit::CodeEditor`.
 pub struct MarkdownHighlighter {
-    syntax: &'static SyntaxReference,
     generation: Cell<u64>,
     cache: RefCell<HighlighterCache>,
 }
@@ -458,52 +900,16 @@ impl Default for MarkdownHighlighter {
 impl MarkdownHighlighter {
     pub fn new() -> Self {
         Self {
-            syntax: markdown_syntax(),
             generation: Cell::new(0),
             cache: RefCell::new(HighlighterCache::default()),
         }
     }
 
-    fn highlight_with_states(
-        line_text: &str,
-        with_nl: &mut String,
-        parse: &mut ParseState,
-        highlight: &mut HighlightState,
-        highlighter: &Highlighter<'_>,
-        collect_spans: bool,
-    ) -> Vec<CodeSpan> {
-        with_nl.clear();
-        with_nl.push_str(line_text);
-        with_nl.push('\n');
-        let Ok(ops) = parse.parse_line(with_nl, &SYNTAX_SET) else {
-            return Vec::new();
-        };
-        let iter =
-            syntect::highlighting::HighlightIterator::new(highlight, &ops, with_nl, highlighter);
-        if !collect_spans {
-            for _ in iter {}
-            return Vec::new();
-        }
-        let mut spans = Vec::new();
-        let mut offset = 0usize;
-        let max_len = line_text.len();
-        for (style, piece) in iter {
-            let start = offset.min(max_len);
-            let end = (offset + piece.len()).min(max_len);
-            offset += piece.len();
-            if start < end {
-                spans.push(style_to_code_span(start..end, style));
-            }
-        }
-        spans
-    }
-
     fn prepare_after_edit(
-        &self,
         cache: &mut HighlighterCache,
         buffer: &CodeBuffer,
         visible: Range<usize>,
-        highlighter: &Highlighter<'_>,
+        dark_mode: bool,
     ) -> bool {
         let prev_start = cache.window_start;
         let prev_spans = std::mem::take(&mut cache.window_spans);
@@ -512,11 +918,11 @@ impl MarkdownHighlighter {
         let line_count = buffer.line_count();
 
         let dirty_from = cache.first_dirty_line(buffer, visible.end);
-        let anchor_idx = cache.rewind_for_edit(dirty_from, visible.start, self.syntax, highlighter);
+        let anchor_idx = cache.rewind_for_edit(dirty_from, visible.start);
         cache.line_versions.truncate(dirty_from);
         cache.buffer_version = buffer.version();
         cache.line_count = line_count;
-        cache.advance_window(buffer, anchor_idx, visible.clone(), highlighter);
+        cache.advance_window(buffer, anchor_idx, visible.clone(), dark_mode);
 
         prev_line_count != line_count
             || (dirty_from + 1 >= visible.end && prev_versions_len > visible.end)
@@ -547,18 +953,15 @@ impl SyntaxHighlighter for MarkdownHighlighter {
             return;
         }
 
-        let theme = theme_for(dark_mode);
-        let highlighter = Highlighter::new(theme);
-
         if theme_changed {
             cache.reset(dark_mode);
-            cache.ensure_root_checkpoint(self.syntax, &highlighter);
+            cache.ensure_root_checkpoint();
             cache.buffer_version = buffer.version();
             cache.line_count = line_count;
-            cache.advance_window(buffer, 0, visible, &highlighter);
+            cache.advance_window(buffer, 0, visible, dark_mode);
         } else if !buffer_changed {
-            cache.scroll_window(buffer, visible, &highlighter);
-        } else if self.prepare_after_edit(&mut cache, buffer, visible, &highlighter) {
+            cache.scroll_window(buffer, visible, dark_mode);
+        } else if Self::prepare_after_edit(&mut cache, buffer, visible, dark_mode) {
             self.generation.set(self.generation.get().wrapping_add(1));
         }
     }
@@ -573,19 +976,9 @@ impl SyntaxHighlighter for MarkdownHighlighter {
                 return spans.clone();
             }
         }
-        let theme = theme_for(dark_mode);
-        let highlighter = Highlighter::new(theme);
-        let mut parse = ParseState::new(self.syntax);
-        let mut highlight = HighlightState::new(&highlighter, ScopeStack::new());
+        let mut state = BlockState::Normal;
         let mut buf = String::new();
-        Self::highlight_with_states(
-            line_text,
-            &mut buf,
-            &mut parse,
-            &mut highlight,
-            &highlighter,
-            true,
-        )
+        highlight_markdown_line(line_text, &mut buf, &mut state, dark_mode, true)
     }
 }
 

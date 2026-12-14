@@ -1,7 +1,7 @@
 //! Math written in LaTeX, typeset with `KaTeX` metrics into vector outlines for
 //! the live preview (`RichDrawContext`), PDF export (`cairo`), and HTML export (SVG).
 
-use std::{cell::RefCell, collections::HashMap, fmt::Write, rc::Rc};
+use std::{borrow::Cow, cell::RefCell, collections::HashMap, fmt::Write, rc::Rc};
 
 use ab_glyph::{Font, FontRef, OutlineCurve};
 use meridian_toolkit::{
@@ -46,37 +46,53 @@ pub struct Formula {
     shapes: Vec<Shape>,
 }
 
-type Typeset = HashMap<(String, bool), Option<Rc<Formula>>>;
+#[derive(Default)]
+struct TypesetCache {
+    inline: HashMap<String, Option<Rc<Formula>>>,
+    display: HashMap<String, Option<Rc<Formula>>>,
+}
 
 /// `latex` typeset in display style, as a block of its own, or in text style, in a line.
 /// `None` if it does not parse, or holds a character no font has, so that it is shown as its
 /// source instead. Formulas are kept once typeset.
 pub fn typeset(latex: &str, display: bool) -> Option<Rc<Formula>> {
     thread_local! {
-        static TYPESET: RefCell<Typeset> = RefCell::new(HashMap::new());
+        static TYPESET: RefCell<TypesetCache> = RefCell::new(TypesetCache::default());
     }
-    TYPESET.with_borrow_mut(|typeset| {
-        if typeset.len() > 1000 {
-            typeset.clear();
+    TYPESET.with_borrow_mut(|cache| {
+        let map = if display {
+            &mut cache.display
+        } else {
+            &mut cache.inline
+        };
+        if let Some(hit) = map.get(latex) {
+            return hit.clone();
         }
-        typeset
-            .entry((latex.to_owned(), display))
-            .or_insert_with(|| {
-                // The layout of formulas it was not tested on can panic; fall back to source.
-                std::panic::catch_unwind(|| layout(latex, display))
-                    .ok()
-                    .flatten()
-                    .map(Rc::new)
-            })
-            .clone()
+        if map.len() > 1000 {
+            map.clear();
+        }
+        // The layout of formulas it was not tested on can panic; fall back to source.
+        let computed = std::panic::catch_unwind(|| layout(latex, display))
+            .ok()
+            .flatten()
+            .map(Rc::new);
+        map.insert(latex.to_owned(), computed.clone());
+        computed
     })
 }
 
-fn layout(latex: &str, display: bool) -> Option<Formula> {
+fn parse_math(latex: &str) -> Option<Vec<ratex_parser::ParseNode>> {
     let kerned = kern_missing_characters(latex);
-    let nodes = ratex_parser::parse(&kerned)
-        .or_else(|_| ratex_parser::parse(latex))
-        .ok()?;
+    ratex_parser::parse(&kerned)
+        .or_else(|_| match &kerned {
+            Cow::Borrowed(_) => Err(()),
+            Cow::Owned(_) => ratex_parser::parse(latex).map_err(|_| ()),
+        })
+        .ok()
+}
+
+fn layout(latex: &str, display: bool) -> Option<Formula> {
+    let nodes = parse_math(latex)?;
     let options = ratex_layout::LayoutOptions {
         style: if display {
             MathStyle::Display
@@ -222,10 +238,28 @@ fn path_segment(command: PathCommand, x: f64, y: f64) -> Segment {
     }
 }
 
+fn katex_face(id: FontId) -> Option<FontRef<'static>> {
+    thread_local! {
+        static FACES: RefCell<HashMap<&'static str, Option<FontRef<'static>>>> =
+            RefCell::new(HashMap::new());
+    }
+    let key = id.as_str();
+    FACES.with_borrow_mut(|faces| {
+        if let Some(face) = faces.get(key) {
+            return face.clone();
+        }
+        let face = match ratex_katex_fonts::ttf_bytes(&format!("KaTeX_{key}.ttf")) {
+            Some(Cow::Borrowed(bytes)) => FontRef::try_from_slice(bytes).ok(),
+            _ => None,
+        };
+        faces.insert(key, face.clone());
+        face
+    })
+}
+
 fn glyph(x: f64, y: f64, scale: f64, font: &str, char_code: u32) -> Option<Vec<Segment>> {
     let id = FontId::parse(font)?;
-    let bytes = ratex_katex_fonts::ttf_bytes(&format!("KaTeX_{}.ttf", id.as_str()))?;
-    let face = FontRef::try_from_slice(&bytes).ok()?;
+    let face = katex_face(id)?;
     let glyph_id = face.glyph_id(ratex_font::katex_ttf_glyph_char(id, char_code));
     if glyph_id.0 == 0 {
         return None;
@@ -275,52 +309,67 @@ fn glyph(x: f64, y: f64, scale: f64, font: &str, char_code: u32) -> Option<Vec<S
 
 const SYSTEM_GLYPH_SIZE: f64 = 1000.0;
 
-fn kern_missing_characters(latex: &str) -> String {
+fn measure_missing_char_kern(character: char) -> Option<f64> {
+    let options = ratex_layout::LayoutOptions::default();
+    let text = format!("\\text{{{character}}}");
+    let nodes = ratex_parser::parse(character.encode_utf8(&mut [0; 4]))
+        .or_else(|_| ratex_parser::parse(&text))
+        .ok()?;
+    let alone = ratex_layout::layout(&nodes, &options);
+    let drawn = ratex_layout::to_display_list(&alone)
+        .items
+        .iter()
+        .all(|item| match item {
+            DisplayItem::GlyphPath {
+                font, char_code, ..
+            } => glyph(0.0, 0.0, 1.0, font, *char_code).is_some(),
+            _ => true,
+        });
+    if drawn {
+        return None;
+    }
+    let (layout, _) = system_layout(character, "Serif", false, false)?;
+    let natural =
+        f64::from(layout.extents().1.width()) / f64::from(pango::SCALE) / SYSTEM_GLYPH_SIZE;
+    let nodes = ratex_parser::parse(&text).ok()?;
+    let guessed = ratex_layout::layout(&nodes, &options).width;
+    Some(natural - guessed).filter(|kern| kern.abs() > 0.005)
+}
+
+fn kern_missing_characters(latex: &str) -> Cow<'_, str> {
+    if latex.is_ascii() {
+        return Cow::Borrowed(latex);
+    }
     thread_local! {
         static KERNS: RefCell<HashMap<char, Option<f64>>> = RefCell::new(HashMap::new());
     }
-    let kern = |character: char| {
-        KERNS.with_borrow_mut(|kerns| {
-            *kerns.entry(character).or_insert_with(|| {
-                let options = ratex_layout::LayoutOptions::default();
-                let text = format!("\\text{{{character}}}");
-                let nodes = ratex_parser::parse(character.encode_utf8(&mut [0; 4]))
-                    .or_else(|_| ratex_parser::parse(&text))
-                    .ok()?;
-                let alone = ratex_layout::layout(&nodes, &options);
-                let drawn =
-                    ratex_layout::to_display_list(&alone)
-                        .items
-                        .iter()
-                        .all(|item| match item {
-                            DisplayItem::GlyphPath {
-                                font, char_code, ..
-                            } => glyph(0.0, 0.0, 1.0, font, *char_code).is_some(),
-                            _ => true,
-                        });
-                if drawn {
-                    return None;
-                }
-                let (layout, _) = system_layout(character, "Serif", false, false)?;
-                let natural = f64::from(layout.extents().1.width())
-                    / f64::from(pango::SCALE)
-                    / SYSTEM_GLYPH_SIZE;
-                let nodes = ratex_parser::parse(&text).ok()?;
-                let guessed = ratex_layout::layout(&nodes, &options).width;
-                Some(natural - guessed).filter(|kern| kern.abs() > 0.005)
-            })
-        })
-    };
     let mut kerned = String::with_capacity(latex.len());
+    let mut changed = false;
     for character in latex.chars() {
         kerned.push(character);
-        if !character.is_ascii()
-            && let Some(kern) = kern(character)
-        {
-            let _ = write!(kerned, "\\kern{{{kern:.3}em}}");
+        if !character.is_ascii() {
+            let kern = KERNS.with_borrow_mut(|kerns| {
+                *kerns
+                    .entry(character)
+                    .or_insert_with(|| measure_missing_char_kern(character))
+            });
+            if let Some(kern) = kern {
+                changed = true;
+                let _ = write!(kerned, "\\kern{{{kern:.3}em}}");
+            }
         }
     }
-    kerned
+    if changed {
+        Cow::Owned(kerned)
+    } else {
+        Cow::Borrowed(latex)
+    }
+}
+
+struct ScratchLayout {
+    _surface: cairo::ImageSurface,
+    cr: cairo::Context,
+    layout: pango::Layout,
 }
 
 fn system_layout(
@@ -329,21 +378,36 @@ fn system_layout(
     bold: bool,
     italic: bool,
 ) -> Option<(pango::Layout, cairo::Context)> {
-    let surface = cairo::ImageSurface::create(cairo::Format::A8, 1, 1).ok()?;
-    let cr = cairo::Context::new(&surface).ok()?;
-    let layout = pangocairo::functions::create_layout(&cr);
-    let mut description = pango::FontDescription::new();
-    description.set_family(family);
-    description.set_absolute_size(SYSTEM_GLYPH_SIZE * f64::from(pango::SCALE));
-    if bold {
-        description.set_weight(pango::Weight::Bold);
+    thread_local! {
+        static SCRATCH: RefCell<Option<ScratchLayout>> = const { RefCell::new(None) };
     }
-    if italic {
-        description.set_style(pango::Style::Italic);
-    }
-    layout.set_font_description(Some(&description));
-    layout.set_text(character.encode_utf8(&mut [0; 4]));
-    (layout.unknown_glyphs_count() == 0).then_some((layout, cr))
+    SCRATCH.with_borrow_mut(|slot| {
+        if slot.is_none() {
+            let surface = cairo::ImageSurface::create(cairo::Format::A8, 1, 1).ok()?;
+            let cr = cairo::Context::new(&surface).ok()?;
+            let layout = pangocairo::functions::create_layout(&cr);
+            *slot = Some(ScratchLayout {
+                _surface: surface,
+                cr,
+                layout,
+            });
+        }
+        let scratch = slot.as_ref()?;
+        scratch.cr.new_path();
+        let mut description = pango::FontDescription::new();
+        description.set_family(family);
+        description.set_absolute_size(SYSTEM_GLYPH_SIZE * f64::from(pango::SCALE));
+        if bold {
+            description.set_weight(pango::Weight::Bold);
+        }
+        if italic {
+            description.set_style(pango::Style::Italic);
+        }
+        scratch.layout.set_font_description(Some(&description));
+        scratch.layout.set_text(character.encode_utf8(&mut [0; 4]));
+        (scratch.layout.unknown_glyphs_count() == 0)
+            .then(|| (scratch.layout.clone(), scratch.cr.clone()))
+    })
 }
 
 fn system_glyph(x: f64, y: f64, scale: f64, font: &str, char_code: u32) -> Option<Vec<Segment>> {

@@ -10,50 +10,53 @@ use std::{
 use meridian_toolkit::{
     paint,
     prelude::*,
-    style::{DIM, Scheme},
+    style::{self, DIM, Scheme},
 };
 
 use crate::{
     backup::BackupRecord,
     config::{self, Settings},
-    doc::{self, DiskConflict, SearchState, ViewMode},
+    doc::{DiskConflict, SearchState, ViewMode},
     folder,
-    preview::{PreviewDoc, PreviewViewOpts, render_preview},
+    preview::{PreviewDoc, PreviewSearch, PreviewViewOpts, render_preview},
 };
 
-use super::{DocWindow, FolderState, MAIN_WINDOW, Msg, PendingClose};
+use super::{DocWindow, FolderState, Msg, PendingClose};
 
 const SEARCH_FIELD_HEIGHT: f32 = 34.0;
 const SEARCH_FIELD_RADIUS: f32 = 10.0;
 const NARROW_SEARCH_WIDTH: f32 = 600.0;
 const NARROW_SPLIT_WIDTH: f32 = 640.0;
 const TOGGLE_PILL_MIN_WIDTH: f32 = 38.0;
+const DROP_HALO_INSET: f32 = 8.0;
+const DROP_HALO_SQUARE_RADIUS: f32 = 10.0;
 
-/// Lightweight snapshot used to render secondary [`ExtraWindow`] instances.
-pub(super) struct WindowSnapshot {
-    pub id: u64,
-    pub tabs: Vec<TabSnapshot>,
-    pub active_tab: usize,
-    pub view_mode: ViewMode,
-    pub folder: Option<FolderState>,
-    pub sidebar_open: bool,
-    pub focus_mode: bool,
-    pub content_width: i32,
-    pub width: f32,
-    pub settings: Settings,
-    pub window_title: String,
+pub(super) enum WindowOverlay {
+    Preferences {
+        text_font_search: String,
+        mono_font_search: String,
+    },
+    Unsaved(PendingClose),
+    Recovery(BackupRecord),
 }
 
-pub(super) struct TabSnapshot {
+pub(super) struct TabMeta {
     pub id: u64,
-    pub title: String,
+    pub title: Rc<str>,
+    pub modified: bool,
+}
+
+/// Snapshot of the single active tab's interactive state.
+pub(super) struct ActiveTabSnapshot {
+    pub id: u64,
+    pub title: Rc<str>,
     pub path: Option<PathBuf>,
-    pub subtitle: Option<String>,
     pub modified: bool,
     pub handle: CodeEditorHandle,
     pub highlighter: Rc<dyn SyntaxHighlighter>,
     pub disk_conflict: Option<DiskConflict>,
-    pub details_open: HashMap<usize, bool>,
+    pub details_open: Rc<HashMap<usize, bool>>,
+    pub details_rev: u64,
     pub search: SearchState,
     pub cursor_line: usize,
     pub cursor_col: usize,
@@ -62,80 +65,116 @@ pub(super) struct TabSnapshot {
     pub preview: Option<Rc<PreviewDoc>>,
 }
 
-impl WindowSnapshot {
-    pub fn from_window(win: &DocWindow, settings: &Settings, dark_mode: bool) -> Self {
-        let subtitles = doc::disambiguated_subtitles(&win.tabs);
-        let shows_preview = win.view_mode.shows_preview();
-        let tabs = win
-            .tabs
-            .iter()
-            .enumerate()
-            .zip(subtitles)
-            .map(|((idx, tab), subtitle)| {
-                let preview = (shows_preview && idx == win.active_tab).then(|| {
-                    tab.ensure_preview(
-                        dark_mode,
-                        settings.preview_font_size(),
-                        settings.optional_text_font(),
-                        settings.optional_monospace_font(),
-                    )
-                });
-                let (word_count, char_count) = tab.word_and_char_counts();
-                TabSnapshot {
-                    id: tab.id,
-                    title: tab.title(),
-                    path: tab.path.clone(),
-                    subtitle,
-                    modified: tab.is_modified(),
-                    handle: tab.handle.clone(),
-                    highlighter: Rc::clone(&tab.highlighter),
-                    disk_conflict: tab.disk_conflict,
-                    details_open: tab.details_open.clone(),
-                    search: tab.search.clone(),
-                    cursor_line: tab.cursor_line,
-                    cursor_col: tab.cursor_col,
-                    word_count,
-                    char_count,
-                    preview,
-                }
-            })
-            .collect();
+/// Lightweight snapshot used to render main and secondary document windows.
+pub(super) struct WindowSnapshot {
+    pub id: u64,
+    pub tabs: Vec<TabMeta>,
+    pub subtitles: Rc<[Option<String>]>,
+    pub active_tab: usize,
+    pub active: Option<ActiveTabSnapshot>,
+    pub view_mode: ViewMode,
+    pub folder: Option<Rc<FolderState>>,
+    pub sidebar_open: bool,
+    pub focus_mode: bool,
+    pub drop_hover: bool,
+    pub taking_tab: bool,
+    pub dragged_tab: Option<usize>,
+    pub content_width: i32,
+    pub width: f32,
+    pub settings: Rc<Settings>,
+    pub window_title: String,
+    pub overlays: Vec<WindowOverlay>,
+}
+
+impl ActiveTabSnapshot {
+    fn from_tab(
+        tab: &crate::doc::DocumentTab,
+        settings: &Settings,
+        dark_mode: bool,
+        shows_preview: bool,
+    ) -> Self {
+        let preview = shows_preview.then(|| {
+            tab.ensure_preview(
+                dark_mode,
+                settings.preview_font_size(),
+                settings.optional_text_font(),
+                settings.optional_monospace_font(),
+            )
+        });
+        let (word_count, char_count) = tab.word_and_char_counts();
         Self {
-            id: win.id,
-            tabs,
-            active_tab: win.active_tab,
-            view_mode: win.view_mode,
-            folder: win.folder.clone(),
-            sidebar_open: win.sidebar_open,
-            focus_mode: win.focus_mode,
-            content_width: win.content_width,
-            width: win.width,
-            settings: settings.clone(),
-            window_title: win.window_title(),
+            id: tab.id,
+            title: tab.title_rc(),
+            path: tab.path.clone(),
+            modified: tab.is_modified(),
+            handle: tab.handle.clone(),
+            highlighter: Rc::clone(&tab.highlighter),
+            disk_conflict: tab.disk_conflict,
+            details_open: Rc::clone(&tab.details_open),
+            details_rev: tab.details_rev,
+            search: tab.search.clone(),
+            cursor_line: tab.cursor_line,
+            cursor_col: tab.cursor_col,
+            word_count,
+            char_count,
+            preview,
         }
     }
 }
 
-pub(super) fn build_window_body(
-    win: &DocWindow,
-    settings: &Settings,
-    cx: &Context,
-    is_main: bool,
-) -> Body<Msg> {
-    let dark = cx.style().scheme == Scheme::Dark;
-    let snapshot = WindowSnapshot::from_window(win, settings, dark);
-    build_body_inner(&snapshot, cx, is_main)
+impl WindowSnapshot {
+    pub fn from_window(
+        win: &DocWindow,
+        settings: &Rc<Settings>,
+        dark_mode: bool,
+        taking_tab: bool,
+        dragged_tab: Option<usize>,
+        overlays: Vec<WindowOverlay>,
+    ) -> Self {
+        let tabs = win
+            .tabs
+            .iter()
+            .map(|tab| TabMeta {
+                id: tab.id,
+                title: tab.title_rc(),
+                modified: tab.is_modified(),
+            })
+            .collect();
+        let active = win.active().map(|tab| {
+            ActiveTabSnapshot::from_tab(tab, settings, dark_mode, win.view_mode.shows_preview())
+        });
+        Self {
+            id: win.id,
+            tabs,
+            subtitles: win.subtitles_snapshot(),
+            active_tab: win.active_tab,
+            active,
+            view_mode: win.view_mode,
+            folder: win.folder.as_ref().map(Rc::clone),
+            sidebar_open: win.sidebar_open,
+            focus_mode: win.focus_mode,
+            drop_hover: win.drop_hover,
+            taking_tab,
+            dragged_tab,
+            content_width: win.content_width,
+            width: win.width,
+            settings: Rc::clone(settings),
+            window_title: win.window_title(),
+            overlays,
+        }
+    }
 }
 
 pub(super) fn build_snapshot_body(snapshot: &WindowSnapshot, cx: &Context) -> Body<Msg> {
-    build_body_inner(snapshot, cx, false)
+    build_body_inner(snapshot, cx)
 }
 
-fn build_body_inner(win: &WindowSnapshot, cx: &Context, is_main: bool) -> Body<Msg> {
-    let dark = cx.style().scheme == Scheme::Dark;
+fn build_page_chrome(
+    win: &WindowSnapshot,
+    active_tab: Option<&ActiveTabSnapshot>,
+    content: View<Msg>,
+) -> Page<Msg> {
     let win_id = win.id;
-    let active_tab = win.tabs.get(win.active_tab);
-
     let mode_switcher = toggle_group(
         [
             Toggle::text(
@@ -156,10 +195,12 @@ fn build_body_inner(win: &WindowSnapshot, cx: &Context, is_main: bool) -> Body<M
         ],
         Some(win.view_mode.index()),
     );
-
-    let content = build_main_content(win, active_tab, dark);
-
     let has_tab = active_tab.is_some();
+    let (focus_icon, focus_tip) = if win.focus_mode {
+        ("view-restore-symbolic", crate::tr!("exit-focus-mode"))
+    } else {
+        ("view-fullscreen-symbolic", crate::tr!("focus-mode"))
+    };
     let mut page = Page::new(content)
         .middle(mode_switcher)
         .leading(
@@ -176,28 +217,25 @@ fn build_body_inner(win: &WindowSnapshot, cx: &Context, is_main: bool) -> Body<M
                 .enabled(has_tab)
                 .on_press(Msg::OpenFind(win_id)),
         )
-        .action(
-            icon_button(
-                if win.focus_mode {
-                    "view-restore-symbolic"
-                } else {
-                    "view-fullscreen-symbolic"
-                },
-                if win.focus_mode {
-                    crate::tr!("exit-focus-mode")
-                } else {
-                    crate::tr!("focus-mode")
-                },
-            )
-            .on_press(Msg::ToggleFocusMode(win_id)),
-        )
+        .action(icon_button(focus_icon, focus_tip).on_press(Msg::ToggleFocusMode(win_id)))
         .toolbar_hidden(win.focus_mode);
-
     if let Some(pinned) = build_pinned_chrome(win, active_tab) {
         page = page.pinned(pinned);
     }
+    page
+}
 
-    let menu_sections = build_window_menu(win, is_main);
+fn build_body_inner(win: &WindowSnapshot, cx: &Context) -> Body<Msg> {
+    let dark = cx.style().scheme == Scheme::Dark;
+    let win_id = win.id;
+    let active_tab = win.active.as_ref();
+    let content = wrap_drop_target(
+        build_main_content(win, active_tab, dark),
+        win_id,
+        win.drop_hover,
+        cx,
+    );
+    let page = build_page_chrome(win, active_tab, content);
     let active_path = active_tab.and_then(|t| t.path.as_deref());
     let mut body = match &win.folder {
         Some(folder_state) if !win.focus_mode => Body::sidebar(
@@ -211,21 +249,88 @@ fn build_body_inner(win: &WindowSnapshot, cx: &Context, is_main: bool) -> Body<M
 
     body = body
         .window_title(win.window_title.clone())
-        .menu(menu_sections)
+        .menu(build_window_menu(win))
         .on_close(Msg::RequestCloseWindow(win_id))
         .on_window_change(move |geom| Msg::WindowChanged(win_id, geom));
 
-    attach_shortcuts(body, win_id, win.focus_mode, active_tab)
+    if !win.overlays.is_empty() {
+        let overlay_views: Vec<View<Msg>> = win
+            .overlays
+            .iter()
+            .map(|overlay| build_overlay_view(overlay, &win.settings))
+            .collect();
+        body = body.over(overlay_views);
+    }
+
+    attach_shortcuts(
+        body,
+        win_id,
+        win.focus_mode,
+        active_tab,
+        !win.overlays.is_empty(),
+    )
+}
+
+fn build_overlay_view(overlay: &WindowOverlay, settings: &Settings) -> View<Msg> {
+    match overlay {
+        WindowOverlay::Preferences {
+            text_font_search,
+            mono_font_search,
+        } => build_preferences_dialog(settings, text_font_search, mono_font_search),
+        WindowOverlay::Unsaved(pending) => build_unsaved_alert(pending),
+        WindowOverlay::Recovery(record) => build_recovery_alert(record),
+    }
+}
+
+fn wrap_drop_target(
+    content: impl IntoView<Msg>,
+    win_id: u64,
+    drop_hover: bool,
+    cx: &Context,
+) -> View<Msg> {
+    let halo = drop_hover.then(|| drop_halo(cx));
+    overlay![content.into(), ..halo]
+        .expand()
+        .on_drop(move |event| handle_file_drop(win_id, event))
+        .into()
+}
+
+fn drop_halo(cx: &Context) -> View<Msg> {
+    let ws = cx.window_state();
+    let halo = empty()
+        .expand()
+        .background(paint::ACCENT_SOFT)
+        .border(2.0, paint::ACCENT)
+        .margin(Insets::all(DROP_HALO_INSET))
+        .fade_transition(Spring::QUICK)
+        .hidden_from_access()
+        .key("drop-halo");
+    if ws.fullscreen || ws.maximized {
+        halo.radius(DROP_HALO_SQUARE_RADIUS)
+    } else {
+        halo.radius_within(style::WINDOW_RADIUS, DROP_HALO_INSET)
+    }
+}
+
+fn handle_file_drop(win_id: u64, event: DropEvent) -> Option<Msg> {
+    match event.phase {
+        DropPhase::Over if event.carried == DragData::Files => Some(Msg::DropHover(win_id, true)),
+        DropPhase::Dropped(DropData::Files(uris)) => Some(Msg::DropFiles(win_id, uris)),
+        DropPhase::Left | DropPhase::Dropped(_) => Some(Msg::DropHover(win_id, false)),
+        DropPhase::Over => None,
+    }
 }
 
 fn attach_shortcuts(
     mut body: Body<Msg>,
     win_id: u64,
     focus_mode: bool,
-    active_tab: Option<&TabSnapshot>,
+    active_tab: Option<&ActiveTabSnapshot>,
+    has_modal_overlay: bool,
 ) -> Body<Msg> {
     body = body
         .shortcut("<Control>n", Msg::NewTab(win_id))
+        .shortcut("<Control>w", Msg::CloseActiveTab(win_id))
         .shortcut("<Control>o", Msg::PromptOpenFile(win_id))
         .shortcut("<Control><Shift>o", Msg::PromptOpenFolder(win_id))
         .shortcut("<Control>s", Msg::Save(win_id))
@@ -252,116 +357,138 @@ fn attach_shortcuts(
         .shortcut("F11", Msg::ToggleFocusMode(win_id))
         .shortcut("F9", Msg::ToggleSidebar(win_id));
 
-    if focus_mode {
-        body = body.shortcut("Escape", Msg::ExitFocusMode(win_id));
-    } else if active_tab.is_some_and(|t| t.search.open) {
-        body = body.shortcut("Escape", Msg::CloseSearch(win_id));
+    if !has_modal_overlay {
+        if focus_mode {
+            body = body.shortcut("Escape", Msg::ExitFocusMode(win_id));
+        } else if active_tab.is_some_and(|t| t.search.open) {
+            body = body.shortcut("Escape", Msg::CloseSearch(win_id));
+        }
     }
     body
 }
 
+fn build_tab_bar_row(win: &WindowSnapshot) -> View<Msg> {
+    let win_id = win.id;
+    let tab_count = win.tabs.len();
+    let items: Vec<TabItem<Msg>> = win
+        .tabs
+        .iter()
+        .enumerate()
+        .map(|(idx, tab)| {
+            let mut item = TabItem::new(tab.title.as_ref())
+                .modified(tab.modified)
+                .key(tab.id);
+            if let Some(Some(sub)) = win.subtitles.get(idx) {
+                item = item.subtitle(sub.clone());
+            }
+            item
+        })
+        .collect();
+    let bar = tab_bar_items(
+        items,
+        win.active_tab,
+        move |idx| Msg::SelectTab(win_id, idx),
+        move |idx| Msg::CloseTab(win_id, idx),
+    )
+    .on_new_tab(Msg::NewTab(win_id))
+    .on_move(
+        move |idx, phase| Msg::DragTab(win_id, idx, phase),
+        move |idx| Msg::TabOver(win_id, idx),
+    )
+    .dragged(win.dragged_tab)
+    .on_detach(|_| Msg::DetachTab)
+    .tab_menu(move |idx| {
+        vec![
+            vec![
+                MenuItem::new(
+                    crate::tr!("move-to-new-window"),
+                    Msg::MoveTabToNewWindow(win_id, idx),
+                )
+                .enabled(tab_count > 1),
+            ],
+            vec![
+                MenuItem::new(
+                    crate::tr!("close-other-tabs"),
+                    Msg::CloseOtherTabs(win_id, idx),
+                )
+                .enabled(tab_count > 1),
+                MenuItem::new(crate::tr!("close-tab"), Msg::CloseTab(win_id, idx)),
+            ],
+        ]
+    });
+    col![bar]
+        .margin(Insets::xy(10.0, 2.0))
+        .expand_width()
+        .into()
+}
+
 fn build_pinned_chrome(
     win: &WindowSnapshot,
-    active_tab: Option<&TabSnapshot>,
+    active_tab: Option<&ActiveTabSnapshot>,
 ) -> Option<View<Msg>> {
     if win.focus_mode {
         return None;
     }
     let mut rows: Vec<View<Msg>> = Vec::new();
-    let win_id = win.id;
-    let tab_count = win.tabs.len();
-
-    if tab_count > 1 {
-        let items: Vec<TabItem<Msg>> = win
-            .tabs
-            .iter()
-            .map(|tab| {
-                let mut item = TabItem::new(tab.title.clone())
-                    .modified(tab.modified)
-                    .key(tab.id);
-                if let Some(sub) = &tab.subtitle {
-                    item = item.subtitle(sub.clone());
-                }
-                item
-            })
-            .collect();
-        let bar = tab_bar_items(
-            items,
-            win.active_tab,
-            move |idx| Msg::SelectTab(win_id, idx),
-            move |idx| Msg::CloseTab(win_id, idx),
-        )
-        .auto_hide(true)
-        .on_new_tab(Msg::NewTab(win_id))
-        .tab_menu(move |idx| {
-            vec![
-                vec![
-                    MenuItem::new(
-                        crate::tr!("move-to-new-window"),
-                        Msg::MoveTabToNewWindow(win_id, idx),
-                    )
-                    .enabled(tab_count > 1),
-                ],
-                vec![
-                    MenuItem::new(
-                        crate::tr!("close-other-tabs"),
-                        Msg::CloseOtherTabs(win_id, idx),
-                    )
-                    .enabled(tab_count > 1),
-                    MenuItem::new(crate::tr!("close-tab"), Msg::CloseTab(win_id, idx)),
-                ],
-            ]
-        });
-        rows.push(
-            col![bar]
-                .margin(Insets::xy(10.0, 2.0))
-                .expand_width()
-                .into(),
-        );
+    if win.tabs.len() > 1 || win.taking_tab {
+        rows.push(build_tab_bar_row(win));
     }
-
     if let Some(tab) = active_tab {
         if let Some(conflict) = tab.disk_conflict {
-            rows.push(build_conflict_banner(win_id, &tab.title, conflict));
+            rows.push(build_conflict_banner(
+                win.id, tab.id, &tab.title, conflict, win.width,
+            ));
         }
         if tab.search.open {
-            rows.push(build_search_bar(win_id, tab, win.view_mode, win.width));
+            rows.push(build_search_bar(win.id, tab, win.view_mode, win.width));
         }
     }
-
-    if rows.is_empty() {
-        None
-    } else {
-        Some(column(rows).spacing(4.0).expand_width().into())
-    }
+    (!rows.is_empty()).then(|| column(rows).spacing(4.0).expand_width().into())
 }
 
-fn build_conflict_banner(win_id: u64, title: &str, conflict: DiskConflict) -> View<Msg> {
+fn build_conflict_banner(
+    win_id: u64,
+    tab_id: u64,
+    title: &str,
+    conflict: DiskConflict,
+    window_width: f32,
+) -> View<Msg> {
     match conflict {
         DiskConflict::ModifiedExternally => {
             let msg = crate::tr!("conflict-banner-modified", name = title.to_owned());
+            let text = label(msg)
+                .wrap()
+                .align(Align::Start, Align::Center)
+                .expand_width();
             let reload = button(crate::tr!("reload")).on_press(Msg::ReloadFromDisk(win_id));
             let overwrite = button(crate::tr!("overwrite"))
                 .destructive()
                 .on_press(Msg::OverwriteDisk(win_id));
             let save_as = button(crate::tr!("save-as")).on_press(Msg::PromptSaveAs(win_id));
-            row![
-                label(msg)
-                    .wrap()
-                    .align(Align::Start, Align::Center)
-                    .expand_width(),
-                reload,
-                overwrite,
-                save_as,
-            ]
-            .spacing(8.0)
-            .padding(Insets::xy(14.0, 8.0))
-            .background(meridian_toolkit::style::alpha([0.9, 0.65, 0.04, 1.0], 0.18))
-            .radius(10.0)
-            .margin(Insets::x(10.0))
-            .expand_width()
-            .key("conflict-banner")
-            .into()
+            let body: View<Msg> = if window_width < NARROW_SEARCH_WIDTH {
+                col![
+                    text,
+                    row![empty().expand_width(), reload, overwrite, save_as].spacing(8.0)
+                ]
+                .spacing(8.0)
+                .expand_width()
+                .into()
+            } else {
+                row![text, reload, overwrite, save_as]
+                    .spacing(8.0)
+                    .align(Align::Fill, Align::Center)
+                    .expand_width()
+                    .into()
+            };
+            col![body]
+                .padding(Insets::xy(14.0, 8.0))
+                .background(paint::WARNING.opacity(0.22))
+                .radius(10.0)
+                .margin(Insets::x(10.0))
+                .expand_width()
+                .role(Role::Group)
+                .key(("conflict-banner", win_id, tab_id))
+                .into()
         }
         DiskConflict::DeletedOnDisk => banner(crate::tr!(
             "conflict-banner-deleted",
@@ -370,14 +497,14 @@ fn build_conflict_banner(win_id: u64, title: &str, conflict: DiskConflict) -> Vi
         .warning()
         .action(crate::tr!("save"), Msg::OverwriteDisk(win_id))
         .margin(Insets::x(10.0))
-        .key("conflict-banner")
+        .key(("conflict-banner", win_id, tab_id))
         .into(),
     }
 }
 
 fn build_search_bar(
     win_id: u64,
-    tab: &TabSnapshot,
+    tab: &ActiveTabSnapshot,
     view_mode: ViewMode,
     window_width: f32,
 ) -> View<Msg> {
@@ -422,7 +549,7 @@ fn build_find_entry_pill(win_id: u64, query: &str, narrow: bool) -> View<Msg> {
 
 fn build_find_rows(
     win_id: u64,
-    tab: &TabSnapshot,
+    tab: &ActiveTabSnapshot,
     view_mode: ViewMode,
     has_matches: bool,
     narrow: bool,
@@ -504,7 +631,7 @@ fn build_find_rows(
 
 fn build_replace_rows(
     win_id: u64,
-    tab: &TabSnapshot,
+    tab: &ActiveTabSnapshot,
     has_matches: bool,
     narrow: bool,
 ) -> Vec<View<Msg>> {
@@ -552,7 +679,7 @@ fn build_replace_rows(
 
 fn build_main_content(
     win: &WindowSnapshot,
-    active_tab: Option<&TabSnapshot>,
+    active_tab: Option<&ActiveTabSnapshot>,
     dark_mode: bool,
 ) -> View<Msg> {
     let Some(tab) = active_tab else {
@@ -580,7 +707,7 @@ fn build_main_content(
         .into()
 }
 
-fn build_split_panes(win: &WindowSnapshot, tab: &TabSnapshot, dark_mode: bool) -> View<Msg> {
+fn build_split_panes(win: &WindowSnapshot, tab: &ActiveTabSnapshot, dark_mode: bool) -> View<Msg> {
     let source = build_source_pane(win, tab)
         .radius(12.0)
         .border(1.0, paint::ACCENT.opacity(0.35))
@@ -619,7 +746,7 @@ fn build_split_panes(win: &WindowSnapshot, tab: &TabSnapshot, dark_mode: bool) -
     }
 }
 
-fn build_source_pane(win: &WindowSnapshot, tab: &TabSnapshot) -> View<Msg> {
+fn build_source_pane(win: &WindowSnapshot, tab: &ActiveTabSnapshot) -> View<Msg> {
     let win_id = win.id;
     let tab_id = tab.id;
     let editor = code_editor(&tab.handle)
@@ -648,27 +775,92 @@ fn build_source_pane(win: &WindowSnapshot, tab: &TabSnapshot) -> View<Msg> {
     }
 }
 
-fn build_preview_pane(win: &WindowSnapshot, tab: &TabSnapshot, dark_mode: bool) -> View<Msg> {
-    let win_id = win.id;
-    let tab_id = tab.id;
+struct PreviewMemo {
+    win_id: u64,
+    tab_id: u64,
+    doc: Rc<PreviewDoc>,
+    dark_mode: bool,
+    font_size_bits: u32,
+    content_width_bits: u32,
+    text_font: Option<String>,
+    monospace_font: Option<String>,
+    details_rev: u64,
+    details_open: Rc<HashMap<usize, bool>>,
+    search: Rc<PreviewSearch>,
+    active_match: Option<usize>,
+}
+
+impl PartialEq for PreviewMemo {
+    fn eq(&self, other: &Self) -> bool {
+        self.win_id == other.win_id
+            && self.tab_id == other.tab_id
+            && Rc::ptr_eq(&self.doc, &other.doc)
+            && self.dark_mode == other.dark_mode
+            && self.font_size_bits == other.font_size_bits
+            && self.content_width_bits == other.content_width_bits
+            && self.text_font == other.text_font
+            && self.monospace_font == other.monospace_font
+            && self.details_rev == other.details_rev
+            && Rc::ptr_eq(&self.search, &other.search)
+            && self.active_match == other.active_match
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static PREVIEW_RENDERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn preview_render_count() -> usize {
+    PREVIEW_RENDERS.with(std::cell::Cell::get)
+}
+
+fn render_memoized_preview(data: &PreviewMemo) -> View<Msg> {
+    #[cfg(test)]
+    PREVIEW_RENDERS.with(|c| c.set(c.get().saturating_add(1)));
+    let win_id = data.win_id;
+    let tab_id = data.tab_id;
     let opts = PreviewViewOpts {
-        dark_mode,
-        font_size: win.settings.preview_font_size(),
-        content_width: win.content_width as f32,
-        text_font: win.settings.optional_text_font(),
-        monospace_font: win.settings.optional_monospace_font(),
-        details_open: &tab.details_open,
-        search: &tab.search.preview_search,
-        active_match: tab.search.preview_active,
+        tab_id,
+        dark_mode: data.dark_mode,
+        font_size: f32::from_bits(data.font_size_bits),
+        content_width: f32::from_bits(data.content_width_bits),
+        text_font: data.text_font.as_deref(),
+        monospace_font: data.monospace_font.as_deref(),
+        details_open: &data.details_open,
+        search: &data.search,
+        active_match: data.active_match,
         on_link: Rc::new(move |href| Msg::PreviewLink(win_id, href)),
         on_toggle_task: Rc::new(move |offset| Msg::ToggleTask(win_id, tab_id, offset)),
         on_toggle_details: Rc::new(move |id, next_open| {
             Msg::ToggleDetails(win_id, tab_id, id, next_open)
         }),
-        on_copy_code: Rc::new(Msg::CopyCode),
+        on_copy_code: Rc::new(move |rich_id| Msg::CopyCode(win_id, tab_id, rich_id)),
     };
+    render_preview(&data.doc, &opts)
+}
+
+fn build_preview_pane(win: &WindowSnapshot, tab: &ActiveTabSnapshot, dark_mode: bool) -> View<Msg> {
+    let tab_id = tab.id;
     let rendered = match &tab.preview {
-        Some(doc) => render_preview(doc, &opts),
+        Some(doc) => memo(
+            PreviewMemo {
+                win_id: win.id,
+                tab_id,
+                doc: Rc::clone(doc),
+                dark_mode,
+                font_size_bits: win.settings.preview_font_size().to_bits(),
+                content_width_bits: (win.content_width as f32).to_bits(),
+                text_font: win.settings.optional_text_font().map(str::to_owned),
+                monospace_font: win.settings.optional_monospace_font().map(str::to_owned),
+                details_rev: tab.details_rev,
+                details_open: Rc::clone(&tab.details_open),
+                search: Rc::clone(&tab.search.preview_search),
+                active_match: tab.search.preview_active,
+            },
+            render_memoized_preview,
+        ),
         None => empty(),
     };
     scroll(Axis::Down, rendered)
@@ -677,7 +869,7 @@ fn build_preview_pane(win: &WindowSnapshot, tab: &TabSnapshot, dark_mode: bool) 
         .into()
 }
 
-fn build_status_bar(tab: &TabSnapshot, show_doc_title: bool, window_width: f32) -> View<Msg> {
+fn build_status_bar(tab: &ActiveTabSnapshot, show_doc_title: bool, window_width: f32) -> View<Msg> {
     let narrow = window_width < 520.0;
     let words = crate::tr!("word-count", count = tab.word_count);
     let chars = crate::tr!("char-count", count = tab.char_count);
@@ -690,7 +882,7 @@ fn build_status_bar(tab: &TabSnapshot, show_doc_title: bool, window_width: f32) 
         let caption = if tab.modified {
             format!("• {}", tab.title)
         } else {
-            tab.title.clone()
+            tab.title.to_string()
         };
         label(caption)
             .font(Font::SMALL.bold())
@@ -751,11 +943,7 @@ fn build_folder_sidebar(
     .margin(Insets::x(8.0))
     .key(("folder-search", win_id));
 
-    let shown = if folder_state.search.trim().is_empty() {
-        folder_state.listing.entries.clone()
-    } else {
-        folder::filter(&folder_state.listing.entries, folder_state.search.trim())
-    };
+    let shown = folder_state.shown_entries();
 
     let body: View<Msg> = if folder_state.listing.entries.is_empty() {
         empty_state("folder-symbolic", crate::tr!("no-markdown-files"))
@@ -769,7 +957,7 @@ fn build_folder_sidebar(
             .into()
     } else {
         let mut rows = Vec::new();
-        collect_folder_rows(win_id, &shown, 0, folder_state, active_path, &mut rows);
+        collect_folder_rows(win_id, shown, 0, folder_state, active_path, &mut rows);
         scroll(
             Axis::Down,
             column(rows).spacing(2.0).margin(Insets::xy(6.0, 6.0)),
@@ -854,7 +1042,7 @@ fn collect_folder_rows(
                         crate::tr!("open-in-new-window"),
                         Msg::OpenFilePath(win_id, p.clone(), true),
                     ),
-                    MenuItem::new(crate::tr!("copy-path"), Msg::CopyPath(p.clone())),
+                    MenuItem::new(crate::tr!("copy-path"), Msg::CopyPath(win_id, p.clone())),
                     MenuItem::new(crate::tr!("show-in-files"), Msg::ShowInFiles(p)),
                 ]])
             })
@@ -871,7 +1059,7 @@ fn collect_folder_rows(
     }
 }
 
-fn build_window_menu(win: &WindowSnapshot, is_main: bool) -> Vec<Vec<MenuItem<Msg>>> {
+fn build_window_menu(win: &WindowSnapshot) -> Vec<Vec<MenuItem<Msg>>> {
     let win_id = win.id;
     let width_items: Vec<MenuItem<Msg>> = config::CONTENT_WIDTHS
         .iter()
@@ -884,9 +1072,9 @@ fn build_window_menu(win: &WindowSnapshot, is_main: bool) -> Vec<Vec<MenuItem<Ms
         })
         .collect();
 
-    let has_tab = win.tabs.get(win.active_tab).is_some();
+    let has_tab = win.active.is_some();
     let recent_menu = build_recent_submenu(win_id, &win.settings);
-    let mut sections = vec![
+    vec![
         vec![
             MenuItem::new(crate::tr!("new-document"), Msg::NewTab(win_id)).shortcut("<Control>n"),
             MenuItem::new(crate::tr!("open-folder"), Msg::PromptOpenFolder(win_id))
@@ -907,14 +1095,11 @@ fn build_window_menu(win: &WindowSnapshot, is_main: bool) -> Vec<Vec<MenuItem<Ms
                 .checked(win.focus_mode)
                 .shortcut("F11"),
         ],
-    ];
-    if is_main || win_id == MAIN_WINDOW {
-        sections.push(vec![
+        vec![
             MenuItem::new(crate::tr!("preferences"), Msg::OpenPreferences)
                 .shortcut("<Control>comma"),
-        ]);
-    }
-    sections
+        ],
+    ]
 }
 
 fn build_recent_submenu(win_id: u64, settings: &Settings) -> MenuItem<Msg> {
@@ -953,7 +1138,7 @@ fn build_recent_submenu(win_id: u64, settings: &Settings) -> MenuItem<Msg> {
     MenuItem::submenu(crate::tr!("open-recent"), groups)
 }
 
-pub(super) fn build_preferences_dialog(
+fn build_preferences_dialog(
     settings: &Settings,
     text_font_search: &str,
     mono_font_search: &str,
@@ -1056,7 +1241,7 @@ pub(super) fn build_preferences_dialog(
         .into()
 }
 
-pub(super) fn build_unsaved_alert(pending: &PendingClose) -> View<Msg> {
+fn build_unsaved_alert(pending: &PendingClose) -> View<Msg> {
     let name = match pending {
         PendingClose::Tab { name, .. } | PendingClose::Window { name, .. } => name.clone(),
     };
@@ -1073,7 +1258,7 @@ pub(super) fn build_unsaved_alert(pending: &PendingClose) -> View<Msg> {
         .into()
 }
 
-pub(super) fn build_recovery_alert(record: &BackupRecord) -> View<Msg> {
+fn build_recovery_alert(record: &BackupRecord) -> View<Msg> {
     alert(crate::tr!("recover-title"))
         .body(crate::tr!(
             "recover-body",

@@ -1,6 +1,8 @@
 //! Per-tab document state: buffer handle, file identity, external disk conflict,
 //! crash-recovery metadata, search state, and cached live preview.
 
+#[cfg(test)]
+use std::cell::Cell;
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -53,7 +55,7 @@ pub enum DiskConflict {
 }
 
 /// Find & replace state owned by a single document tab.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct SearchState {
     pub open: bool,
     pub replace_open: bool,
@@ -62,8 +64,24 @@ pub struct SearchState {
     pub case_sensitive: bool,
     pub source_matches: Vec<CodeMatch>,
     pub source_active: Option<usize>,
-    pub preview_search: PreviewSearch,
+    pub preview_search: Rc<PreviewSearch>,
     pub preview_active: Option<usize>,
+}
+
+impl Default for SearchState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            replace_open: false,
+            query: String::new(),
+            replacement: String::new(),
+            case_sensitive: false,
+            source_matches: Vec::new(),
+            source_active: None,
+            preview_search: Rc::new(PreviewSearch::default()),
+            preview_active: None,
+        }
+    }
 }
 
 impl SearchState {
@@ -111,25 +129,64 @@ struct CachedPreview {
     doc: Rc<PreviewDoc>,
 }
 
+#[derive(Clone, Copy, Default)]
+struct LineStat {
+    version: u64,
+    words: usize,
+    chars: usize,
+}
+
 /// State of one open Markdown document tab.
 pub struct DocumentTab {
     pub id: u64,
     pub handle: CodeEditorHandle,
     pub highlighter: Rc<dyn SyntaxHighlighter>,
     pub path: Option<PathBuf>,
+    cached_title: Rc<str>,
     pub fingerprint: Option<FileFingerprint>,
     pub disk_conflict: Option<DiskConflict>,
     pub backup_id: String,
     pub last_backup_hash: Option<u64>,
-    pub details_open: HashMap<usize, bool>,
+    pub details_open: Rc<HashMap<usize, bool>>,
+    pub details_rev: u64,
     pub search: SearchState,
     pub cursor_line: usize,
     pub cursor_col: usize,
     pub preview_deferred: bool,
+    line_stats: Vec<LineStat>,
+    line_chars_sum: usize,
     word_count: usize,
     char_count: usize,
     counted_version: u64,
     preview_cache: RefCell<Option<CachedPreview>>,
+    #[cfg(test)]
+    stats_lines_scanned: usize,
+    #[cfg(test)]
+    preview_compiles: Cell<usize>,
+}
+
+fn compute_title(path: Option<&Path>) -> Rc<str> {
+    let owned = path.and_then(Path::file_name).map_or_else(
+        || crate::tr!("untitled-document"),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    Rc::from(owned)
+}
+
+fn newline_char_count(ending: meridian_toolkit::LineEnding) -> usize {
+    match ending {
+        meridian_toolkit::LineEnding::Lf => 1,
+        meridian_toolkit::LineEnding::CrLf => 2,
+    }
+}
+
+fn measure_line(buffer: &meridian_toolkit::CodeBuffer, idx: usize) -> LineStat {
+    let text = buffer.line(idx).unwrap_or("");
+    LineStat {
+        version: buffer.line_version(idx).unwrap_or(0),
+        words: markdown::word_count(text),
+        chars: text.chars().count(),
+    }
 }
 
 impl DocumentTab {
@@ -139,35 +196,56 @@ impl DocumentTab {
         path: Option<PathBuf>,
         fingerprint: Option<FileFingerprint>,
         backup_id: String,
-        text: &str,
     ) -> Self {
-        let words = markdown::word_count(text);
-        let chars = text.chars().count();
+        let cached_title = compute_title(path.as_deref());
+        let (line_stats, word_count, line_chars_sum, char_count) = handle.with_buffer(|buffer| {
+            let line_count = buffer.line_count();
+            let mut stats = Vec::with_capacity(line_count);
+            let mut words = 0usize;
+            let mut line_chars = 0usize;
+            for idx in 0..line_count {
+                let stat = measure_line(buffer, idx);
+                words += stat.words;
+                line_chars += stat.chars;
+                stats.push(stat);
+            }
+            let total_chars = line_chars
+                + line_count.saturating_sub(1) * newline_char_count(buffer.line_ending());
+            (stats, words, line_chars, total_chars)
+        });
         let version = handle.version();
         Self {
             id,
             handle,
             highlighter: Rc::new(MarkdownHighlighter::new()),
             path,
+            cached_title,
             fingerprint,
             disk_conflict: None,
             backup_id,
             last_backup_hash: None,
-            details_open: HashMap::new(),
+            details_open: Rc::new(HashMap::new()),
+            details_rev: 0,
             search: SearchState::default(),
             cursor_line: 1,
             cursor_col: 1,
             preview_deferred: false,
-            word_count: words,
-            char_count: chars,
+            line_stats,
+            line_chars_sum,
+            word_count,
+            char_count,
             counted_version: version,
             preview_cache: RefCell::new(None),
+            #[cfg(test)]
+            stats_lines_scanned: 0,
+            #[cfg(test)]
+            preview_compiles: Cell::new(0),
         }
     }
 
     pub fn new_untitled(id: u64) -> Self {
         let backup_id = backup::untitled_backup_id(backup::new_instance_id().wrapping_add(id));
-        Self::from_parts(id, CodeEditorHandle::new(), None, None, backup_id, "")
+        Self::from_parts(id, CodeEditorHandle::new(), None, None, backup_id)
     }
 
     pub fn from_file(
@@ -178,7 +256,7 @@ impl DocumentTab {
     ) -> Self {
         let handle = CodeEditorHandle::from_str(text);
         let backup_id = backup::backup_id_for_path(&path);
-        Self::from_parts(id, handle, Some(path), fingerprint, backup_id, text)
+        Self::from_parts(id, handle, Some(path), fingerprint, backup_id)
     }
 
     pub fn from_recovery(id: u64, record: &BackupRecord, text: &str) -> Self {
@@ -192,14 +270,29 @@ impl DocumentTab {
             || backup::untitled_backup_id(backup::new_instance_id().wrapping_add(id)),
             backup::backup_id_for_path,
         );
-        Self::from_parts(id, handle, path, fingerprint, backup_id, text)
+        Self::from_parts(id, handle, path, fingerprint, backup_id)
+    }
+
+    pub fn set_path(&mut self, path: Option<PathBuf>) {
+        self.cached_title = compute_title(path.as_deref());
+        self.path = path;
+    }
+
+    pub fn set_details_open(&mut self, id: usize, open: bool) {
+        Rc::make_mut(&mut self.details_open).insert(id, open);
+        self.details_rev = self.details_rev.wrapping_add(1);
     }
 
     pub fn title(&self) -> String {
-        self.path.as_deref().and_then(Path::file_name).map_or_else(
-            || crate::tr!("untitled-document"),
-            |name| name.to_string_lossy().into_owned(),
-        )
+        self.cached_title.to_string()
+    }
+
+    pub fn title_str(&self) -> &str {
+        &self.cached_title
+    }
+
+    pub fn title_rc(&self) -> Rc<str> {
+        Rc::clone(&self.cached_title)
     }
 
     pub fn base_dir(&self) -> Option<&Path> {
@@ -218,35 +311,72 @@ impl DocumentTab {
         self.handle.text()
     }
 
-    pub fn sync_stats(&mut self) {
+    pub fn sync_stats(&mut self) -> bool {
         let version = self.handle.version();
         let (line, col) = self.handle.cursor_line_col();
+        let cursor_changed = (line, col) != (self.cursor_line, self.cursor_col);
         self.cursor_line = line;
         self.cursor_col = col;
-        if version != self.counted_version {
-            let (words, chars) = self.handle.with_buffer(|buffer| {
-                let line_count = buffer.line_count();
-                let mut words = 0usize;
-                let mut chars = 0usize;
-                let newline_chars = match buffer.line_ending() {
-                    meridian_toolkit::LineEnding::Lf => 1,
-                    meridian_toolkit::LineEnding::CrLf => 2,
-                };
-                for idx in 0..line_count {
-                    if let Some(line_text) = buffer.line(idx) {
-                        words += markdown::word_count(line_text);
-                        chars += line_text.chars().count();
-                    }
-                    if idx + 1 < line_count {
-                        chars += newline_chars;
-                    }
-                }
-                (words, chars)
-            });
-            self.word_count = words;
-            self.char_count = chars;
-            self.counted_version = version;
+        if version == self.counted_version {
+            return cursor_changed;
         }
+        self.recount_incremental();
+        self.counted_version = version;
+        true
+    }
+
+    fn recount_incremental(&mut self) {
+        let stats = &mut self.line_stats;
+        let word_count = &mut self.word_count;
+        let line_chars_sum = &mut self.line_chars_sum;
+        let (total_chars, scanned) = self.handle.with_buffer(|buffer| {
+            let new_len = buffer.line_count();
+            let old_len = stats.len();
+            let prefix = (0..old_len.min(new_len))
+                .take_while(|&i| buffer.line_version(i) == Some(stats[i].version))
+                .count();
+            let max_suffix = (old_len - prefix).min(new_len - prefix);
+            let suffix = (0..max_suffix)
+                .take_while(|&k| {
+                    buffer.line_version(new_len - 1 - k) == Some(stats[old_len - 1 - k].version)
+                })
+                .count();
+            let old_end = old_len - suffix;
+            let new_end = new_len - suffix;
+            for old in &stats[prefix..old_end] {
+                *word_count -= old.words;
+                *line_chars_sum -= old.chars;
+            }
+            let mut replacement = Vec::with_capacity(new_end - prefix);
+            for idx in prefix..new_end {
+                let measured = measure_line(buffer, idx);
+                *word_count += measured.words;
+                *line_chars_sum += measured.chars;
+                replacement.push(measured);
+            }
+            let scanned = replacement.len();
+            stats.splice(prefix..old_end, replacement);
+            let total_chars = *line_chars_sum
+                + new_len.saturating_sub(1) * newline_char_count(buffer.line_ending());
+            (total_chars, scanned)
+        });
+        self.char_count = total_chars;
+        #[cfg(test)]
+        {
+            self.stats_lines_scanned += scanned;
+        }
+        #[cfg(not(test))]
+        let _ = scanned;
+    }
+
+    #[cfg(test)]
+    pub fn stats_lines_scanned(&self) -> usize {
+        self.stats_lines_scanned
+    }
+
+    #[cfg(test)]
+    pub fn preview_compile_count(&self) -> usize {
+        self.preview_compiles.get()
     }
 
     pub fn word_and_char_counts(&self) -> (usize, usize) {
@@ -272,27 +402,29 @@ impl DocumentTab {
         text_font: Option<&str>,
         monospace_font: Option<&str>,
     ) -> Rc<PreviewDoc> {
-        let key = PreviewKey {
-            buffer_version: self.handle.version(),
-            dark_mode,
-            font_size_bits: font_size.to_bits(),
-            text_font: text_font.map(str::to_owned),
-            monospace_font: monospace_font.map(str::to_owned),
-            base_dir: self.base_dir().map(Path::to_path_buf),
-        };
+        let buffer_version = self.handle.version();
+        let font_size_bits = font_size.to_bits();
+        let base_dir = self.base_dir();
         let mut cache = self.preview_cache.borrow_mut();
         if let Some(cached) = cache.as_ref() {
-            let style_same = cached.key.dark_mode == key.dark_mode
-                && cached.key.font_size_bits == key.font_size_bits
-                && cached.key.text_font == key.text_font
-                && cached.key.monospace_font == key.monospace_font
-                && cached.key.base_dir == key.base_dir;
-            if style_same
-                && (cached.key.buffer_version == key.buffer_version || self.preview_deferred)
+            let style_same = cached.key.dark_mode == dark_mode
+                && cached.key.font_size_bits == font_size_bits
+                && cached.key.text_font.as_deref() == text_font
+                && cached.key.monospace_font.as_deref() == monospace_font
+                && cached.key.base_dir.as_deref() == base_dir;
+            if style_same && (cached.key.buffer_version == buffer_version || self.preview_deferred)
             {
                 return Rc::clone(&cached.doc);
             }
         }
+        let key = PreviewKey {
+            buffer_version,
+            dark_mode,
+            font_size_bits,
+            text_font: text_font.map(str::to_owned),
+            monospace_font: monospace_font.map(str::to_owned),
+            base_dir: base_dir.map(Path::to_path_buf),
+        };
         let text = self.handle.text();
         let style = PreviewStyle {
             base_dir: key.base_dir.as_deref(),
@@ -302,6 +434,9 @@ impl DocumentTab {
             monospace_font,
         };
         let doc = Rc::new(PreviewDoc::compile(&text, &style));
+        #[cfg(test)]
+        self.preview_compiles
+            .set(self.preview_compiles.get().saturating_add(1));
         *cache = Some(CachedPreview {
             key,
             doc: Rc::clone(&doc),
@@ -353,7 +488,9 @@ impl DocumentTab {
         if !self.search.open || self.search.query.is_empty() {
             self.search.source_matches.clear();
             self.search.source_active = None;
-            self.search.preview_search = PreviewSearch::default();
+            if self.search.preview_search.total() > 0 {
+                self.search.preview_search = Rc::new(PreviewSearch::default());
+            }
             self.search.preview_active = None;
             return;
         }
@@ -369,11 +506,14 @@ impl DocumentTab {
             self.search.source_active = Some(clamped);
         }
         if let Some(doc) = self.cached_preview() {
-            self.search.preview_search = doc.search(
+            let next = doc.search(
                 &self.search.query,
                 &self.details_open,
                 self.search.case_sensitive,
             );
+            if *self.search.preview_search != next {
+                self.search.preview_search = Rc::new(next);
+            }
             if self.search.preview_search.total() == 0 {
                 self.search.preview_active = None;
             } else {
@@ -484,13 +624,16 @@ pub fn byte_offset_to_code_pos(text: &str, offset: usize) -> Option<CodePos> {
 
 /// Returns parent folder subtitles for tabs that share a filename with another tab.
 pub fn disambiguated_subtitles(tabs: &[DocumentTab]) -> Vec<Option<String>> {
-    let mut counts: HashMap<String, usize> = HashMap::new();
+    if tabs.len() <= 1 {
+        return vec![None; tabs.len()];
+    }
+    let mut counts: HashMap<&str, usize> = HashMap::with_capacity(tabs.len());
     for tab in tabs {
-        *counts.entry(tab.title()).or_default() += 1;
+        *counts.entry(tab.title_str()).or_default() += 1;
     }
     tabs.iter()
         .map(|tab| {
-            let duplicated = counts.get(&tab.title()).copied().unwrap_or(0) > 1;
+            let duplicated = counts.get(tab.title_str()).copied().unwrap_or(0) > 1;
             if !duplicated {
                 return None;
             }
