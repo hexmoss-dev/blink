@@ -55,6 +55,7 @@ fn main() -> ExitCode {
                 (tr!("open-folder"), "<Control><Shift>o"),
                 (tr!("save-document"), "<Control>s"),
                 (tr!("save-as"), "<Control><Shift>s"),
+                (tr!("close-tab"), "<Control>w"),
             ],
         ),
         ShortcutSection::new(

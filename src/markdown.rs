@@ -2,6 +2,7 @@
 //! safety checks, and shared document helpers used by the live preview and exports.
 
 use std::{
+    borrow::Cow,
     cell::RefCell,
     collections::HashMap,
     fmt::Write as _,
@@ -96,24 +97,38 @@ pub fn events_with_emoji(text: &str, emoji: EmojiFilter) -> Vec<(Event<'_>, Rang
     )
 }
 
+enum CachedFontset {
+    Unloaded,
+    Loaded(Option<pango::Fontset>),
+}
+
 /// Whether an installed font covers `emoji`. Cached per thread so repeated renders stay fast.
 pub fn font_has_emoji(emoji: &str) -> bool {
     thread_local! {
         static COVERED: RefCell<HashMap<String, bool>> = RefCell::new(HashMap::new());
+        static FONTSET: RefCell<CachedFontset> = const { RefCell::new(CachedFontset::Unloaded) };
     }
     COVERED.with_borrow_mut(|covered| {
-        *covered.entry(emoji.to_owned()).or_insert_with(|| {
-            let context = pangocairo::FontMap::default().create_context();
-            let description = pango::FontDescription::from_string("sans 12");
-            let Some(fontset) = context.load_fontset(&description, &pango::Language::default())
-            else {
+        if let Some(&hit) = covered.get(emoji) {
+            return hit;
+        }
+        let has = FONTSET.with_borrow_mut(|slot| {
+            if matches!(slot, CachedFontset::Unloaded) {
+                let context = pangocairo::FontMap::default().create_context();
+                let description = pango::FontDescription::from_string("sans 12");
+                let loaded = context.load_fontset(&description, &pango::Language::default());
+                *slot = CachedFontset::Loaded(loaded);
+            }
+            let CachedFontset::Loaded(Some(fontset)) = slot else {
                 return false;
             };
             emoji
                 .chars()
                 .filter(|c| !matches!(c, '\u{200d}' | '\u{fe0e}' | '\u{fe0f}'))
                 .all(|c| fontset.font(u32::from(c)).has_char(c))
-        })
+        });
+        covered.insert(emoji.to_owned(), has);
+        has
     })
 }
 
@@ -137,14 +152,14 @@ fn extend_events<'a>(
     events: Vec<(Event<'a>, Range<usize>)>,
     emoji: EmojiFilter,
 ) -> Vec<(Event<'a>, Range<usize>)> {
-    let events = join_html_blocks(events);
+    let mut events = join_html_blocks(events);
     let mut out = Vec::with_capacity(events.len());
     let mut in_link = 0usize;
     let mut in_code = false;
     let mut slugs: HashMap<String, usize> = HashMap::new();
     let mut index = 0;
     while index < events.len() {
-        let (event, range) = events[index].clone();
+        let (event, range) = std::mem::replace(&mut events[index], (Event::Rule, 0..0));
         index += 1;
         match event {
             Event::Start(Tag::MetadataBlock(kind)) => {
@@ -274,7 +289,7 @@ fn extend_events<'a>(
                 }
                 if in_link > 0 {
                     out.push((
-                        Event::Text(replace_shortcodes(&merged, emoji).into()),
+                        Event::Text(replace_shortcodes(&merged, emoji).into_owned().into()),
                         source,
                     ));
                     continue;
@@ -308,7 +323,7 @@ fn expand_text_with_bare_links<'a>(
     let mut last = 0;
     for (link, url) in bare_links(merged) {
         if link.start > last {
-            let before = replace_shortcodes(&merged[last..link.start], emoji);
+            let before = replace_shortcodes(&merged[last..link.start], emoji).into_owned();
             out.push((Event::Text(before.into()), part(last..link.start)));
         }
         let tag = Tag::Link {
@@ -324,7 +339,7 @@ fn expand_text_with_bare_links<'a>(
         last = link.end;
     }
     if last < merged.len() {
-        let rest = replace_shortcodes(&merged[last..], emoji);
+        let rest = replace_shortcodes(&merged[last..], emoji).into_owned();
         out.push((Event::Text(rest.into()), part(last..merged.len())));
     }
 }
@@ -372,15 +387,24 @@ fn expand_html_images<'a>(
 
 fn join_html_blocks(events: Vec<(Event<'_>, Range<usize>)>) -> Vec<(Event<'_>, Range<usize>)> {
     let mut out: Vec<(Event, Range<usize>)> = Vec::with_capacity(events.len());
-    for (event, range) in events {
-        if let Event::Html(chunk) = &event
-            && let Some((Event::Html(last), last_range)) = out.last_mut()
-        {
-            *last = CowStr::from(format!("{last}{chunk}"));
-            last_range.end = range.end;
-            continue;
+    let mut iter = events.into_iter().peekable();
+    while let Some((event, mut range)) = iter.next() {
+        if let Event::Html(first) = event {
+            if matches!(iter.peek(), Some((Event::Html(_), _))) {
+                let mut merged = first.into_string();
+                while let Some((Event::Html(chunk), next_range)) =
+                    iter.next_if(|(ev, _)| matches!(ev, Event::Html(_)))
+                {
+                    merged.push_str(&chunk);
+                    range.end = next_range.end;
+                }
+                out.push((Event::Html(CowStr::from(merged)), range));
+            } else {
+                out.push((Event::Html(first), range));
+            }
+        } else {
+            out.push((event, range));
         }
-        out.push((event, range));
     }
     out
 }
@@ -422,16 +446,27 @@ fn wiki_destination(page: &str) -> String {
     destination
 }
 
-fn bare_links(text: &str) -> Vec<(Range<usize>, String)> {
+fn find_bare_prefix(bytes: &[u8], from: usize) -> Option<(usize, &'static str)> {
     const PREFIXES: [&str; 3] = ["https://", "http://", "www."];
-    let lower = text.to_ascii_lowercase();
+    for pos in from..bytes.len() {
+        if !matches!(bytes[pos], b'h' | b'H' | b'w' | b'W') {
+            continue;
+        }
+        for prefix in PREFIXES {
+            let end = pos + prefix.len();
+            if end <= bytes.len() && bytes[pos..end].eq_ignore_ascii_case(prefix.as_bytes()) {
+                return Some((pos, prefix));
+            }
+        }
+    }
+    None
+}
+
+fn bare_links(text: &str) -> Vec<(Range<usize>, String)> {
+    let bytes = text.as_bytes();
     let mut links = Vec::new();
     let mut from = 0;
-    while let Some((start, prefix)) = PREFIXES
-        .iter()
-        .filter_map(|prefix| lower[from..].find(prefix).map(|at| (from + at, *prefix)))
-        .min_by_key(|(start, _)| *start)
-    {
+    while let Some((start, prefix)) = find_bare_prefix(bytes, from) {
         from = start + prefix.len();
         if text[..start]
             .chars()
@@ -747,7 +782,9 @@ pub fn html_parts_with_emoji(chunk: &str, emoji: EmojiFilter) -> Vec<HtmlPart> {
             parts.push(tag);
         }
         if !piece.is_empty() {
-            parts.push(HtmlPart::Text(replace_shortcodes(piece, emoji)));
+            parts.push(HtmlPart::Text(
+                replace_shortcodes(piece, emoji).into_owned(),
+            ));
         }
     }
     parts
@@ -871,9 +908,13 @@ fn collapse_spaces(text: &str) -> String {
     out
 }
 
-fn replace_shortcodes(text: &str, emoji: EmojiFilter) -> String {
+fn replace_shortcodes(text: &str, emoji: EmojiFilter) -> Cow<'_, str> {
+    if !text.contains(':') {
+        return shortcodes_of_missing_emoji(Cow::Borrowed(text), emoji);
+    }
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
+    let mut replaced = false;
     while let Some(start) = rest.find(':') {
         let after = &rest[start + 1..];
         let length = after
@@ -887,24 +928,34 @@ fn replace_shortcodes(text: &str, emoji: EmojiFilter) -> String {
             out.push_str(&rest[..start]);
             out.push_str(found.as_str());
             rest = &after[length + 1..];
+            replaced = true;
         } else {
             out.push_str(&rest[..=start]);
             rest = after;
         }
     }
-    out.push_str(rest);
-    shortcodes_of_missing_emoji(&out, emoji)
+    let expanded = if replaced {
+        out.push_str(rest);
+        Cow::Owned(out)
+    } else {
+        Cow::Borrowed(text)
+    };
+    shortcodes_of_missing_emoji(expanded, emoji)
 }
 
-fn shortcodes_of_missing_emoji(text: &str, emoji: EmojiFilter) -> String {
-    let may_start_emoji = |c: char| {
-        matches!(
-            u32::from(c),
-            0x203c..=0x2bff | 0x3030 | 0x303d | 0x3297 | 0x3299 | 0x1f000..
-        )
-    };
+fn may_start_emoji(c: char) -> bool {
+    matches!(
+        u32::from(c),
+        0x203c..=0x2bff | 0x3030 | 0x303d | 0x3297 | 0x3299 | 0x1f000..
+    )
+}
+
+fn shortcodes_of_missing_emoji(text: Cow<'_, str>, emoji: EmojiFilter) -> Cow<'_, str> {
+    if text.is_ascii() || !text.chars().any(may_start_emoji) {
+        return text;
+    }
     let mut out = String::with_capacity(text.len());
-    let mut rest = text;
+    let mut rest = text.as_ref();
     while let Some((start, first)) = rest.char_indices().find(|(_, c)| may_start_emoji(*c)) {
         out.push_str(&rest[..start]);
         let ends: Vec<usize> = rest[start..]
@@ -931,7 +982,7 @@ fn shortcodes_of_missing_emoji(text: &str, emoji: EmojiFilter) -> String {
         rest = &rest[end..];
     }
     out.push_str(rest);
-    out
+    Cow::Owned(out)
 }
 
 fn decode_entities(text: &str) -> String {
@@ -1021,12 +1072,19 @@ pub fn link_target(url: &str, base_dir: Option<&Path>) -> Option<LinkTarget> {
 
 /// Resolves an image reference to a real local file contained strictly within `base_dir`.
 pub fn local_image_path(dest_url: &str, base_dir: Option<&Path>) -> Option<PathBuf> {
+    let base = base_dir?.canonicalize().ok()?;
+    local_image_path_in_canonical_base(dest_url, &base)
+}
+
+/// Resolves an image reference against a pre-canonicalized document folder.
+pub fn local_image_path_in_canonical_base(
+    dest_url: &str,
+    canonical_base: &Path,
+) -> Option<PathBuf> {
     let dest_url = dest_url.trim();
     if dest_url.is_empty() || dest_url.starts_with("data:") {
         return None;
     }
-
-    let base_dir = base_dir?;
 
     let candidate = if dest_url.starts_with("file://") {
         meridian_desktop::exec::path_of_uri(dest_url)?
@@ -1037,13 +1095,12 @@ pub fn local_image_path(dest_url: &str, base_dir: Option<&Path>) -> Option<PathB
         if path.is_absolute() {
             path.to_path_buf()
         } else {
-            base_dir.join(path)
+            canonical_base.join(path)
         }
     };
 
     let resolved = candidate.canonicalize().ok()?;
-    let base = base_dir.canonicalize().ok()?;
-    (resolved.starts_with(&base) && resolved.is_file()).then_some(resolved)
+    (resolved.starts_with(canonical_base) && resolved.is_file()).then_some(resolved)
 }
 
 /// Visual marker for the next list item, advancing an ordered list counter.

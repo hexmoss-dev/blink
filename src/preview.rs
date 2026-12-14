@@ -3,6 +3,7 @@
 //! interactive task lists, collapsible `<details>`, tables, footnotes, and images.
 
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet},
     ops::Range,
     path::{Path, PathBuf},
@@ -13,6 +14,7 @@ use meridian_toolkit::prelude::*;
 use pulldown_cmark::{Alignment, BlockQuoteKind, CodeBlockKind, Event, Tag, TagEnd};
 
 use crate::{
+    conflict::FileFingerprint,
     markdown::{self, CodeRun, HtmlAlign, HtmlBlock, HtmlPart, HtmlStyle, OpenHtml},
     math, syntax,
 };
@@ -175,6 +177,11 @@ impl PreviewDoc {
         out
     }
 
+    /// Looks up a compiled fenced code block's source text by its `rich_id`.
+    pub fn code_block_text(&self, target_rich_id: usize) -> Option<&str> {
+        find_code_block_text(&self.blocks, target_rich_id)
+    }
+
     /// Returns all heading and footnote anchor IDs present in this document.
     #[cfg(test)]
     pub fn anchors(&self) -> Vec<String> {
@@ -182,6 +189,26 @@ impl PreviewDoc {
         collect_anchors(&self.blocks, &mut ids);
         ids
     }
+}
+
+fn find_code_block_text(blocks: &[PreviewBlock], target_rich_id: usize) -> Option<&str> {
+    for block in blocks {
+        match block {
+            PreviewBlock::CodeBlock { code, rich_id, .. } if *rich_id == target_rich_id => {
+                return Some(code.as_str());
+            }
+            PreviewBlock::BlockQuote { blocks, .. }
+            | PreviewBlock::ListItem { blocks, .. }
+            | PreviewBlock::Details { blocks, .. }
+            | PreviewBlock::DefinitionDesc { blocks } => {
+                if let Some(found) = find_code_block_text(blocks, target_rich_id) {
+                    return Some(found);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -322,8 +349,14 @@ struct TableBuild {
     in_head: bool,
 }
 
+enum CanonicalBase {
+    Pending,
+    Resolved(Option<PathBuf>),
+}
+
 struct Compiler<'a> {
     style: &'a PreviewStyle<'a>,
+    canonical_base: CanonicalBase,
     stack: Vec<Container>,
     runs: Vec<RichRun>,
     anchors: Vec<String>,
@@ -347,6 +380,7 @@ impl<'a> Compiler<'a> {
     fn new(style: &'a PreviewStyle<'a>) -> Self {
         Self {
             style,
+            canonical_base: CanonicalBase::Pending,
             stack: vec![Container::Root(Vec::new())],
             runs: Vec::new(),
             anchors: Vec::new(),
@@ -680,7 +714,7 @@ impl<'a> Compiler<'a> {
                 id,
                 ..
             } => {
-                let path = markdown::local_image_path(&dest_url, self.style.base_dir);
+                let path = self.resolve_local_image(&dest_url);
                 let width = markdown::image_width(link_type, &id);
                 self.image = Some((path, width, String::new()));
             }
@@ -802,6 +836,17 @@ impl<'a> Compiler<'a> {
         });
     }
 
+    fn resolve_local_image(&mut self, dest_url: &str) -> Option<PathBuf> {
+        let base_dir = self.style.base_dir?;
+        if matches!(self.canonical_base, CanonicalBase::Pending) {
+            self.canonical_base = CanonicalBase::Resolved(base_dir.canonicalize().ok());
+        }
+        let CanonicalBase::Resolved(Some(canonical)) = &self.canonical_base else {
+            return None;
+        };
+        markdown::local_image_path_in_canonical_base(dest_url, canonical)
+    }
+
     fn finish_image(&mut self) {
         let Some((path, width, alt)) = self.image.take() else {
             return;
@@ -810,7 +855,7 @@ impl<'a> Compiler<'a> {
             Some(path) => {
                 self.flush_runs();
                 let align = self.html_align();
-                let dimensions = image::image_dimensions(&path).ok();
+                let dimensions = cached_image_dimensions(&path);
                 self.push_block(PreviewBlock::Image {
                     path,
                     alt,
@@ -1042,6 +1087,7 @@ pub fn alert_color_rgba(kind: BlockQuoteKind, dark: bool) -> [f32; 4] {
 
 /// Callbacks and rendering parameters for turning a [`PreviewDoc`] into views.
 pub struct PreviewViewOpts<'a, M> {
+    pub tab_id: u64,
     pub dark_mode: bool,
     pub font_size: f32,
     pub content_width: f32,
@@ -1053,7 +1099,30 @@ pub struct PreviewViewOpts<'a, M> {
     pub on_link: Rc<dyn Fn(String) -> M>,
     pub on_toggle_task: Rc<dyn Fn(usize) -> M>,
     pub on_toggle_details: Rc<dyn Fn(usize, bool) -> M>,
-    pub on_copy_code: Rc<dyn Fn(String) -> M>,
+    pub on_copy_code: Rc<dyn Fn(usize) -> M>,
+}
+
+const MAX_IMAGE_DIM_CACHE: usize = 256;
+
+fn cached_image_dimensions(path: &Path) -> Option<(u32, u32)> {
+    type ImageDimCache = HashMap<PathBuf, (FileFingerprint, Option<(u32, u32)>)>;
+    thread_local! {
+        static CACHE: RefCell<ImageDimCache> = RefCell::new(HashMap::new());
+    }
+    let fp = FileFingerprint::read_from_path(path).ok()?;
+    CACHE.with_borrow_mut(|cache| {
+        if let Some((cached_fp, dims)) = cache.get(path)
+            && *cached_fp == fp
+        {
+            return *dims;
+        }
+        let dims = image::image_dimensions(path).ok();
+        if cache.len() >= MAX_IMAGE_DIM_CACHE {
+            cache.clear();
+        }
+        cache.insert(path.to_path_buf(), (fp, dims));
+        dims
+    })
 }
 
 /// Renders a compiled [`PreviewDoc`] into a column view ready to place in a scroll container.
@@ -1126,10 +1195,10 @@ fn render_block<M: Clone + 'static>(
         } => render_display_math(latex, formula, *rich_id, opts),
         PreviewBlock::CodeBlock {
             language,
-            code,
             runs,
             rich_id,
-        } => render_code_block(language, code, runs, *rich_id, opts),
+            ..
+        } => render_code_block(language, runs, *rich_id, opts),
         PreviewBlock::BlockQuote { alert, blocks } => {
             let accent = Some(match alert {
                 Some(kind) => Paint::Color(alert_color_rgba(*kind, opts.dark_mode)),
@@ -1193,7 +1262,10 @@ fn make_rich_view<M: Clone + 'static>(
     if align == Some(HtmlAlign::Center) {
         rt = rt.centred();
     }
-    let view: View<M> = rt.expand_width().key(("preview-rich", rich_id)).into();
+    let view: View<M> = rt
+        .expand_width()
+        .key(("preview-rich", opts.tab_id, rich_id))
+        .into();
     match align {
         Some(HtmlAlign::Center) => col![view.align(Align::Center, Align::Start)]
             .expand_width()
@@ -1224,7 +1296,7 @@ fn render_heading<M: Clone + 'static>(
     if let Some(anchor) = id {
         view = col![view]
             .expand_width()
-            .key(("anchor", anchor.to_owned()))
+            .key(("anchor", opts.tab_id, anchor.to_owned()))
             .into();
     }
     view
@@ -1238,10 +1310,10 @@ fn render_paragraph<M: Clone + 'static>(
     opts: &PreviewViewOpts<'_, M>,
 ) -> View<M> {
     let mut view = make_rich_view(runs.to_vec(), body_font(opts), align, rich_id, opts);
-    if let Some(anchor) = anchors.first() {
+    for anchor in anchors {
         view = col![view]
             .expand_width()
-            .key(("anchor", anchor.clone()))
+            .key(("anchor", opts.tab_id, anchor.clone()))
             .into();
     }
     view
@@ -1261,13 +1333,12 @@ fn render_display_math<M: Clone + 'static>(
         .highlights(highlights, active)
         .expand_width()
         .margin(Insets::y(6.0))
-        .key(("preview-rich", rich_id))
+        .key(("preview-rich", opts.tab_id, rich_id))
         .into()
 }
 
 fn render_code_block<M: Clone + 'static>(
     language: &str,
-    code: &str,
     runs: &[RichRun],
     rich_id: usize,
     opts: &PreviewViewOpts<'_, M>,
@@ -1277,9 +1348,9 @@ fn render_code_block<M: Clone + 'static>(
         .font(code_font(opts))
         .wrap(false)
         .highlights(highlights, active)
-        .key(("preview-rich", rich_id));
+        .key(("preview-rich", opts.tab_id, rich_id));
 
-    let copy_msg = (opts.on_copy_code)(code.to_owned());
+    let copy_msg = (opts.on_copy_code)(rich_id);
     let copy_btn = icon_button("edit-copy-symbolic", crate::tr!("copy-code"))
         .on_press(copy_msg)
         .align(Align::End, Align::Start);
@@ -1353,45 +1424,53 @@ fn render_list_item<M: Clone + 'static>(
         .into()
 }
 
-fn render_table<M: Clone + 'static>(
+fn render_table_row<M: Clone + 'static>(
     alignments: &[Alignment],
-    rows: &[Vec<TableCell>],
+    cells: &[TableCell],
+    row_font: &Font,
+    is_header: bool,
     opts: &PreviewViewOpts<'_, M>,
 ) -> View<M> {
-    let mut row_views = Vec::with_capacity(rows.len());
-    for (row_idx, cells) in rows.iter().enumerate() {
-        let mut cell_views = Vec::with_capacity(cells.len());
-        for (col_idx, cell) in cells.iter().enumerate() {
+    let cell_views: Vec<View<M>> = cells
+        .iter()
+        .enumerate()
+        .map(|(col_idx, cell)| {
             let align = match alignments.get(col_idx) {
                 Some(Alignment::Center) => Some(HtmlAlign::Center),
                 Some(Alignment::Right) => Some(HtmlAlign::Right),
                 _ => None,
             };
-            let font = if row_idx == 0 {
-                body_font(opts).bold()
-            } else {
-                body_font(opts)
-            };
-            let cell_view: View<M> = col![make_rich_view(
+            make_rich_view(
                 cell.runs.clone(),
-                font,
+                row_font.clone(),
                 align,
                 cell.rich_id,
-                opts
-            )]
-            .padding(Insets::xy(10.0, 8.0))
+                opts,
+            )
+            .margin(Insets::xy(10.0, 8.0))
             .min_size(88.0, 0.0)
             .expand_width()
-            .into();
-            cell_views.push(cell_view);
-        }
-        let mut table_row = row(cell_views)
-            .homogeneous()
-            .align(Align::Fill, Align::Start)
-            .expand_width();
-        if row_idx == 0 {
-            table_row = table_row.background(Paint::Foreground(0.06));
-        }
+        })
+        .collect();
+    let mut table_row = row(cell_views)
+        .homogeneous()
+        .align(Align::Fill, Align::Start)
+        .expand_width();
+    if is_header {
+        table_row = table_row.background(Paint::Foreground(0.06));
+    }
+    table_row.into()
+}
+
+fn render_table<M: Clone + 'static>(
+    alignments: &[Alignment],
+    rows: &[Vec<TableCell>],
+    opts: &PreviewViewOpts<'_, M>,
+) -> View<M> {
+    let regular_font = body_font(opts);
+    let header_font = regular_font.clone().bold();
+    let mut row_views = Vec::with_capacity(rows.len() * 2);
+    for (row_idx, cells) in rows.iter().enumerate() {
         if row_idx > 0 {
             row_views.push(
                 empty()
@@ -1401,7 +1480,18 @@ fn render_table<M: Clone + 'static>(
                     .hidden_from_access(),
             );
         }
-        row_views.push(table_row.into());
+        let font = if row_idx == 0 {
+            &header_font
+        } else {
+            &regular_font
+        };
+        row_views.push(render_table_row(
+            alignments,
+            cells,
+            font,
+            row_idx == 0,
+            opts,
+        ));
     }
     let table_box = column(row_views)
         .background(Paint::Foreground(0.02))
@@ -1437,7 +1527,7 @@ fn render_details<M: Clone + 'static>(
         .font(body_font(opts))
         .selectable(false)
         .highlights(highlights, active)
-        .key(("preview-rich", summary_rich_id));
+        .key(("preview-rich", opts.tab_id, summary_rich_id));
     let header = row![
         icon(icon_name, 14.0).align(Align::Center, Align::Center),
         header_label.expand_width(),
