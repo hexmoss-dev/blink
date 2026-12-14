@@ -1,4 +1,5 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
-  <path fill="#2e3436" fill-rule="evenodd" d="M3 1h10a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1zm.7 5.5v5h1.6V9.2l1.2 1.5 1.2-1.5v2.3h1.6v-5H7.9L6.5 8.3 5.1 6.5zm6.8 0v3H9.3l1.9 2.6 1.9-2.6h-1.2v-3z"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <path d="M12.55 2.75L13.23 2.77L13.63 2.84L13.94 2.95L14.19 3.11L14.39 3.31L14.55 3.56L14.66 3.87L14.73 4.27L14.75 4.95L14.75 11.05L14.73 11.73L14.66 12.13L14.55 12.44L14.39 12.69L14.19 12.89L13.94 13.05L13.63 13.16L13.23 13.23L12.55 13.25L3.45 13.25L2.77 13.23L2.37 13.16L2.06 13.05L1.81 12.89L1.61 12.69L1.45 12.44L1.34 12.13L1.27 11.73L1.25 11.05L1.25 4.95L1.27 4.27L1.34 3.87L1.45 3.56L1.61 3.31L1.81 3.11L2.06 2.95L2.37 2.84L2.77 2.77L3.45 2.75Z" fill="none" stroke="#2e3436" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M8 3.25V12.75" fill="none" stroke="#2e3436" stroke-width="1.5"/>
+  <path d="M3.5 6.25H6M3.5 9.75H5.5M10 6.25H12.5M10 9.75H12" fill="none" stroke="#2e3436" stroke-width="1.5" stroke-linecap="round"/>
 </svg>
