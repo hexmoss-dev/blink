@@ -69,18 +69,28 @@ const TINT_COLOR: Rgb = (0.955, 0.955, 0.96);
 /// quote is covered once more, so it is darker.
 const QUOTE_TINT: (Rgb, f64) = ((0.45, 0.45, 0.48), 0.08);
 
+const MAX_QUOTE_DEPTH: usize = 8;
+/// Upper bounds on embedded raster images during PDF export to prevent
+/// unbounded memory allocation on huge or crafted files.
+const MAX_PDF_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_PDF_IMAGE_PIXELS: u64 = 32_000_000;
+
 /// The blockquotes a block is in: how many, and for each of them, from the outermost, which
 /// quote of the document it is, whether it is an alert of some kind and how far its box is
 /// indented.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Quote {
     depth: usize,
-    numbers: [usize; 8],
-    alerts: [Option<BlockQuoteKind>; 8],
-    indents: [f64; 8],
+    numbers: [usize; MAX_QUOTE_DEPTH],
+    alerts: [Option<BlockQuoteKind>; MAX_QUOTE_DEPTH],
+    indents: [f64; MAX_QUOTE_DEPTH],
 }
 
 impl Quote {
+    fn shown_depth(self) -> usize {
+        self.depth.min(MAX_QUOTE_DEPTH)
+    }
+
     /// Enter the quote numbered `number`, an alert of `kind` or not, with its box `indent`
     /// points in.
     fn enter(&mut self, number: usize, kind: Option<BlockQuoteKind>, indent: f64) {
@@ -98,19 +108,20 @@ impl Quote {
 
     /// How far the text in the quotes keeps from the right of the column.
     fn right(self) -> f64 {
-        self.depth as f64 * QUOTE_RIGHT_PADDING
+        self.shown_depth() as f64 * QUOTE_RIGHT_PADDING
     }
 
     /// The outermost level of these quotes that `next`, the quotes of the block after, is not
     /// in, or the depth if it is in all of them.
     fn ending(self, next: Option<Self>) -> usize {
-        (0..self.depth)
+        let depth = self.shown_depth();
+        (0..depth)
             .find(|&level| {
                 next.is_none_or(|next| {
-                    next.depth <= level || next.numbers[level] != self.numbers[level]
+                    next.shown_depth() <= level || next.numbers[level] != self.numbers[level]
                 })
             })
-            .unwrap_or(self.depth)
+            .unwrap_or(depth)
     }
 
     fn leave(&mut self) {
@@ -315,6 +326,9 @@ struct Reader<'a> {
     heading: Option<usize>,
     heading_id: Option<String>,
     style: Inline,
+    bold_depth: u16,
+    italic_depth: u16,
+    strikethrough_depth: u16,
     /// The styles raw HTML opened, which it may never close, and the blocks it opened, with
     /// how each aligns its content.
     html_styles: Vec<HtmlStyle>,
@@ -349,6 +363,9 @@ impl<'a> Reader<'a> {
             heading: None,
             heading_id: None,
             style: Inline::default(),
+            bold_depth: 0,
+            italic_depth: 0,
+            strikethrough_depth: 0,
             html_styles: Vec::new(),
             html_blocks: markdown::OpenHtml::default(),
             lists: Vec::new(),
@@ -365,9 +382,36 @@ impl<'a> Reader<'a> {
         }
     }
 
+    fn set_bold(&mut self, enter: bool) {
+        if enter {
+            self.bold_depth = self.bold_depth.saturating_add(1);
+        } else {
+            self.bold_depth = self.bold_depth.saturating_sub(1);
+        }
+        self.style.bold = self.bold_depth > 0;
+    }
+
+    fn set_italic(&mut self, enter: bool) {
+        if enter {
+            self.italic_depth = self.italic_depth.saturating_add(1);
+        } else {
+            self.italic_depth = self.italic_depth.saturating_sub(1);
+        }
+        self.style.italic = self.italic_depth > 0;
+    }
+
+    fn set_strikethrough(&mut self, enter: bool) {
+        if enter {
+            self.strikethrough_depth = self.strikethrough_depth.saturating_add(1);
+        } else {
+            self.strikethrough_depth = self.strikethrough_depth.saturating_sub(1);
+        }
+        self.style.strikethrough = self.strikethrough_depth > 0;
+    }
+
     fn indent(&self) -> f64 {
         (self.lists.len() + self.definitions) as f64 * LIST_INDENT
-            + self.quote.depth as f64 * QUOTE_INDENT
+            + self.quote.shown_depth() as f64 * QUOTE_INDENT
     }
 
     fn has_text(&self) -> bool {
@@ -645,7 +689,7 @@ impl<'a> Reader<'a> {
             }
             Tag::DefinitionListTitle => {
                 self.flush(PARAGRAPH_GAP);
-                self.style.bold = true;
+                self.set_bold(true);
             }
             Tag::DefinitionListDefinition => {
                 self.flush(ITEM_GAP);
@@ -706,9 +750,9 @@ impl<'a> Reader<'a> {
             Tag::TableHead | Tag::TableRow | Tag::TableCell => {
                 self.paragraph = Paragraph::default();
             }
-            Tag::Emphasis => self.style.italic = true,
-            Tag::Strong => self.style.bold = true,
-            Tag::Strikethrough => self.style.strikethrough = true,
+            Tag::Emphasis => self.set_italic(true),
+            Tag::Strong => self.set_bold(true),
+            Tag::Strikethrough => self.set_strikethrough(true),
             Tag::Link { dest_url, .. } => {
                 self.links
                     .push((dest_url.to_string(), self.paragraph.text.len()));
@@ -758,7 +802,7 @@ impl<'a> Reader<'a> {
             }
             TagEnd::DefinitionListTitle => {
                 self.flush(ITEM_GAP);
-                self.style.bold = false;
+                self.set_bold(false);
             }
             TagEnd::DefinitionListDefinition => {
                 self.flush(ITEM_GAP);
@@ -824,9 +868,9 @@ impl<'a> Reader<'a> {
                     });
                 }
             }
-            TagEnd::Emphasis => self.style.italic = false,
-            TagEnd::Strong => self.style.bold = false,
-            TagEnd::Strikethrough => self.style.strikethrough = false,
+            TagEnd::Emphasis => self.set_italic(false),
+            TagEnd::Strong => self.set_bold(false),
+            TagEnd::Strikethrough => self.set_strikethrough(false),
             TagEnd::Link => {
                 if let Some((url, start)) = self.links.pop()
                     && (markdown::is_safe_link(&url) || url.starts_with('#'))
@@ -1193,13 +1237,14 @@ impl<'a> Typesetter<'a> {
     /// its quote starts and ends, and where a page breaks it, the farther for each quote in it
     /// that starts or ends there too.
     fn quote_boxes(&self, quote: Quote, top: f64, bottom: f64, last: bool) {
+        let depth = quote.shown_depth();
         let mut boxes = self.quote_boxes.borrow_mut();
-        boxes.truncate(quote.depth);
+        boxes.truncate(depth);
         // A block that goes on on the next page ends every box on this one.
         let ending = if last { self.quote_ending } else { 0 };
-        for level in 0..quote.depth {
+        for level in 0..depth {
             let number = quote.numbers[level];
-            let padding = QUOTE_PADDING * (quote.depth - level) as f64;
+            let padding = QUOTE_PADDING * (depth - level) as f64;
             let (from, starts) = match boxes.get(level) {
                 Some(open)
                     if open.number == number
@@ -1213,7 +1258,7 @@ impl<'a> Typesetter<'a> {
             };
             let ends = level >= ending;
             // Around the boxes in it that end here, with their padding.
-            let end = bottom + QUOTE_PADDING * (quote.depth - level.max(ending)) as f64;
+            let end = bottom + QUOTE_PADDING * (depth - level.max(ending)) as f64;
             let part = QuoteBox {
                 number,
                 page: self.page,
@@ -1659,16 +1704,18 @@ impl<'a> Typesetter<'a> {
         self.reserve(heights.iter().take(2).sum())?;
         let mut top = self.y;
         let mut row = 0;
+        let mut drew_body = false;
         while row < rows.len() {
             let repeat_header =
                 row > 0 && (self.y - top).abs() < f64::EPSILON && top <= MARGIN && rows.len() > 1;
             if repeat_header {
                 self.table_row(0, &cells[0], &widths, heights[0], x, rows, size, quote)?;
             }
-            if self.y + heights[row] > Self::bottom() && self.y > top {
+            if self.y + heights[row] > Self::bottom() && drew_body {
                 self.table_frame(x, top, &widths);
                 self.new_page()?;
                 top = self.y;
+                drew_body = false;
                 continue;
             }
             self.table_row(
@@ -1681,6 +1728,9 @@ impl<'a> Typesetter<'a> {
                 size,
                 quote,
             )?;
+            if row > 0 {
+                drew_body = true;
+            }
             row += 1;
         }
         self.table_frame(x, top, &widths);
@@ -1770,6 +1820,12 @@ impl<'a> Typesetter<'a> {
         quote: Quote,
     ) -> Result<(), cairo::Error> {
         let available = COLUMN_WIDTH - indent - quote.right();
+        let within_byte_limit = std::fs::metadata(path)
+            .ok()
+            .is_some_and(|meta| meta.len() <= MAX_PDF_IMAGE_BYTES);
+        if !within_byte_limit {
+            return self.image_alt(alt, indent, quote);
+        }
         let Ok(reader) =
             image::ImageReader::open(path).and_then(image::ImageReader::with_guessed_format)
         else {
@@ -1778,6 +1834,9 @@ impl<'a> Typesetter<'a> {
         let Ok((raw_w, raw_h)) = reader.into_dimensions() else {
             return self.image_alt(alt, indent, quote);
         };
+        if u64::from(raw_w).saturating_mul(u64::from(raw_h)) > MAX_PDF_IMAGE_PIXELS {
+            return self.image_alt(alt, indent, quote);
+        }
         let (pixel_width, pixel_height) = (
             i32::try_from(raw_w).unwrap_or(i32::MAX),
             i32::try_from(raw_h).unwrap_or(i32::MAX),
@@ -2343,5 +2402,40 @@ mod tests {
         let (pdf, pages) = typeset(&text, &options()).expect("a PDF");
         assert!(pdf.starts_with(b"%PDF-"));
         assert!(pages > 1, "{pages} pages");
+    }
+
+    #[test]
+    fn deeply_nested_blockquotes_beyond_eight_levels_do_not_panic() {
+        let md = "> > > > > > > > > > ten levels deep\n";
+        let (pdf, pages) = typeset(md, &options()).expect("a PDF");
+        assert!(pdf.starts_with(b"%PDF-"));
+        assert!(pages >= 1);
+    }
+
+    #[test]
+    fn nested_strong_inside_definition_title_keeps_bold() {
+        let opts = options();
+        let blocks = Reader::new(&opts).read("Term **bold** tail\n: Definition\n");
+        let Block::Text { paragraph, .. } = &blocks[0] else {
+            panic!("expected definition title text block");
+        };
+        let tail_start = paragraph.text.find(" tail").expect("tail text");
+        let tail_bold = paragraph
+            .styles
+            .iter()
+            .any(|(range, style)| range.contains(&tail_start) && style.bold);
+        assert!(
+            tail_bold,
+            "closing nested **bold** inside a bold definition title must keep trailing text bold"
+        );
+    }
+
+    #[test]
+    fn table_with_tall_body_row_terminates_without_infinite_loop() {
+        let tall_cell = "word ".repeat(2500);
+        let md = format!("| Header |\n|---|\n| {tall_cell} |\n| Second row |\n");
+        let (pdf, pages) = typeset(&md, &options()).expect("a PDF");
+        assert!(pdf.starts_with(b"%PDF-"));
+        assert!(pages <= 5, "expected bounded page count, got {pages}");
     }
 }
