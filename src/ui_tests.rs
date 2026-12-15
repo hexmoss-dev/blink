@@ -34,6 +34,22 @@ fn new_driver(tag: &str) -> (AppDriver<BlinkApp>, PathBuf) {
     (driver, dir)
 }
 
+fn settle_io(driver: &mut AppDriver<BlinkApp>) {
+    driver.run_until("pending I/O settled", |d| {
+        d.with(|app| !app.has_pending_io())
+    });
+}
+
+fn open_file(driver: &mut AppDriver<BlinkApp>, win_id: u64, path: PathBuf, new_window: bool) {
+    driver.send(Msg::OpenFilePath(win_id, path, new_window));
+    settle_io(driver);
+}
+
+fn open_folder(driver: &mut AppDriver<BlinkApp>, win_id: u64, path: PathBuf) {
+    driver.send(Msg::OpenFolderPath(win_id, path));
+    settle_io(driver);
+}
+
 #[test]
 fn switches_between_source_preview_and_split_modes() {
     let (mut driver, dir) = new_driver("modes");
@@ -81,7 +97,7 @@ fn preview_renders_markdown_and_toggles_task_and_details() {
     )
     .unwrap();
 
-    driver.send(Msg::OpenFilePath(MAIN_WINDOW, md_path, false));
+    open_file(&mut driver, MAIN_WINDOW, md_path, false);
     driver.send(Msg::SetViewMode(MAIN_WINDOW, ViewMode::Preview));
 
     assert!(driver.shows("Welcome"));
@@ -109,7 +125,7 @@ fn find_works_in_source_and_preview_and_replace_updates_source() {
     let md_path = dir.join("find.md");
     fs::write(&md_path, "# Needle\n\nFirst needle and second needle.\n").unwrap();
 
-    driver.send(Msg::OpenFilePath(MAIN_WINDOW, md_path, false));
+    open_file(&mut driver, MAIN_WINDOW, md_path, false);
     driver.send(Msg::OpenFind(MAIN_WINDOW));
     driver.send(Msg::SearchQueryChanged(MAIN_WINDOW, "needle".to_owned()));
 
@@ -146,7 +162,7 @@ fn folder_sidebar_lists_filters_and_opens_markdown_files() {
     fs::write(dir.join("notes/sub/guide.md"), "# Guide doc\n").unwrap();
     fs::write(dir.join("notes/ignored.txt"), "not markdown").unwrap();
 
-    driver.send(Msg::OpenFolderPath(MAIN_WINDOW, dir.join("notes")));
+    open_folder(&mut driver, MAIN_WINDOW, dir.join("notes"));
     assert!(driver.with(|app| app.main_window.sidebar_open));
     assert!(driver.shows("README.md"));
     assert!(driver.shows("guide.md"));
@@ -157,6 +173,7 @@ fn folder_sidebar_lists_filters_and_opens_markdown_files() {
     assert!(!driver.shows("README.md"));
 
     driver.press("guide.md");
+    settle_io(&mut driver);
     let opened = driver.with(|app| app.main_window.active().unwrap().title());
     assert_eq!(opened, "guide.md");
 
@@ -171,8 +188,8 @@ fn tab_management_and_move_to_new_window() {
     fs::write(&a, "# A\n").unwrap();
     fs::write(&b, "# B\n").unwrap();
 
-    driver.send(Msg::OpenFilePath(MAIN_WINDOW, a, false));
-    driver.send(Msg::OpenFilePath(MAIN_WINDOW, b, false));
+    open_file(&mut driver, MAIN_WINDOW, a, false);
+    open_file(&mut driver, MAIN_WINDOW, b, false);
     assert_eq!(driver.with(|app| app.main_window.tabs.len()), 2);
     assert_eq!(driver.with(|app| app.main_window.active_tab), 1);
     assert!(driver.shows("a.md"));
@@ -202,10 +219,11 @@ fn external_disk_conflict_banner_and_reload() {
     let path = dir.join("shared.md");
     fs::write(&path, "initial").unwrap();
 
-    driver.send(Msg::OpenFilePath(MAIN_WINDOW, path.clone(), false));
+    open_file(&mut driver, MAIN_WINDOW, path.clone(), false);
     fs::write(&path, "externally updated content").unwrap();
 
     driver.send(Msg::PollFingerprints);
+    settle_io(&mut driver);
     assert_eq!(
         driver.with(|app| app.main_window.active().unwrap().disk_conflict),
         Some(DiskConflict::ModifiedExternally)
@@ -213,6 +231,7 @@ fn external_disk_conflict_banner_and_reload() {
     assert!(driver.shows("Reload"));
 
     driver.press("Reload");
+    settle_io(&mut driver);
     assert_eq!(
         driver.with(|app| app.main_window.active().unwrap().text()),
         "externally updated content"
@@ -253,8 +272,8 @@ fn closing_inactive_modified_tab_saves_that_tab_not_active() {
     fs::write(&first, "first original").unwrap();
     fs::write(&second, "second original").unwrap();
 
-    driver.send(Msg::OpenFilePath(MAIN_WINDOW, first.clone(), false));
-    driver.send(Msg::OpenFilePath(MAIN_WINDOW, second.clone(), false));
+    open_file(&mut driver, MAIN_WINDOW, first.clone(), false);
+    open_file(&mut driver, MAIN_WINDOW, second.clone(), false);
 
     // Modify tab 0 (first.md) while tab 1 (second.md) remains active.
     driver.with(|app| {
@@ -265,6 +284,7 @@ fn closing_inactive_modified_tab_saves_that_tab_not_active() {
     driver.send(Msg::CloseTab(MAIN_WINDOW, 0));
     assert!(driver.shows("Unsaved Changes"));
     driver.press("Save");
+    settle_io(&mut driver);
 
     assert_eq!(fs::read_to_string(&first).unwrap(), "edited first original");
     assert_eq!(fs::read_to_string(&second).unwrap(), "second original");
@@ -287,7 +307,7 @@ fn details_open_collapses_on_first_click_and_single_tab_shows_modified_title() {
     )
     .unwrap();
 
-    driver.send(Msg::OpenFilePath(MAIN_WINDOW, md_path, false));
+    open_file(&mut driver, MAIN_WINDOW, md_path, false);
     driver.send(Msg::SetViewMode(MAIN_WINDOW, ViewMode::Preview));
     assert!(driver.shows("open-details.md"));
     assert!(driver.shows("Visible initially."));
@@ -336,7 +356,7 @@ fn tab_drag_reorder_within_window_preserves_ids_and_active_tab() {
     for name in ["a.md", "b.md", "c.md"] {
         let path = dir.join(name);
         fs::write(&path, format!("# {name}\n")).unwrap();
-        driver.send(Msg::OpenFilePath(MAIN_WINDOW, path, false));
+        open_file(&mut driver, MAIN_WINDOW, path, false);
     }
     let ids_before = tab_ids(&driver, MAIN_WINDOW);
     assert_eq!(tab_titles(&driver, MAIN_WINDOW), ["a.md", "b.md", "c.md"]);
@@ -366,7 +386,7 @@ fn tab_drag_detach_to_new_window_and_reattach_cleans_up_empty_window() {
     for name in ["first.md", "second.md"] {
         let path = dir.join(name);
         fs::write(&path, format!("# {name}\n")).unwrap();
-        driver.send(Msg::OpenFilePath(MAIN_WINDOW, path, false));
+        open_file(&mut driver, MAIN_WINDOW, path, false);
     }
     assert_eq!(driver.window_count(), 1);
 
@@ -405,11 +425,11 @@ fn tab_drag_cross_window_move_and_refused_rollback() {
     for name in ["a.md", "b.md"] {
         let path = dir.join(name);
         fs::write(&path, format!("# {name}\n")).unwrap();
-        driver.send(Msg::OpenFilePath(MAIN_WINDOW, path, false));
+        open_file(&mut driver, MAIN_WINDOW, path, false);
     }
     let c = dir.join("c.md");
     fs::write(&c, "# c\n").unwrap();
-    driver.send(Msg::OpenFilePath(MAIN_WINDOW, c, true));
+    open_file(&mut driver, MAIN_WINDOW, c, true);
     let other_id = driver.with(|app| app.extra_windows[0].id);
     assert_eq!(driver.window_count(), 2);
     assert_eq!(driver.with(|app| app.main_window.active_tab), 1);
@@ -446,8 +466,8 @@ fn closing_main_window_keeps_secondary_window_working_for_dialogs_and_targets() 
     fs::write(&b, "# B\n").unwrap();
     fs::write(&c, "# C\n").unwrap();
 
-    driver.send(Msg::OpenFilePath(MAIN_WINDOW, a.clone(), false));
-    driver.send(Msg::OpenFilePath(MAIN_WINDOW, b, true));
+    open_file(&mut driver, MAIN_WINDOW, a.clone(), false);
+    open_file(&mut driver, MAIN_WINDOW, b, true);
     let sec_id = driver.with(|app| app.extra_windows[0].id);
     assert_eq!(driver.window_count(), 2);
 
@@ -464,6 +484,7 @@ fn closing_main_window_keeps_secondary_window_working_for_dialogs_and_targets() 
         OpenTarget::Path(c),
         OpenTarget::Path(a),
     ]));
+    settle_io(&mut driver);
     assert_eq!(tab_titles(&driver, sec_id), ["b.md", "c.md", "a.md"]);
 
     driver.send(Msg::CloseActiveTab(sec_id));
@@ -496,6 +517,7 @@ fn file_drop_hover_and_drop_open_files_and_folders() {
     let folder_uri = meridian_desktop::exec::uri_of_path(&folder_path);
     driver.send(Msg::DropHover(MAIN_WINDOW, true));
     driver.send(Msg::DropFiles(MAIN_WINDOW, vec![file_uri, folder_uri]));
+    settle_io(&mut driver);
 
     assert!(!driver.with(|app| app.main_window.drop_hover));
     assert_eq!(tab_titles(&driver, MAIN_WINDOW), ["dropped.md"]);
@@ -525,7 +547,7 @@ fn autosave_completion_does_not_clear_modified_when_newer_edit_landed() {
     let path = dir.join("race.md");
     fs::write(&path, "initial").unwrap();
 
-    driver.send(Msg::OpenFilePath(MAIN_WINDOW, path.clone(), false));
+    open_file(&mut driver, MAIN_WINDOW, path.clone(), false);
     let (tab_id, v1, v2) = driver.with(|app| {
         let tab = app.main_window.active().unwrap();
         tab.handle.insert("v1 ");
@@ -576,7 +598,7 @@ fn cached_preview_and_subtitles_skip_work_on_cursor_moves() {
     let path = dir.join("large.md");
     fs::write(&path, large_sample_markdown()).unwrap();
 
-    driver.send(Msg::OpenFilePath(MAIN_WINDOW, path, false));
+    open_file(&mut driver, MAIN_WINDOW, path, false);
     let (tab_id, initial_compiles, initial_subtitles, initial_scans) = driver.with(|app| {
         let tab = app.main_window.active().unwrap();
         (
@@ -620,7 +642,7 @@ fn incremental_stats_scans_only_edited_lines_and_copies_code() {
     let path = dir.join("large.md");
     fs::write(&path, large_sample_markdown()).unwrap();
 
-    driver.send(Msg::OpenFilePath(MAIN_WINDOW, path, false));
+    open_file(&mut driver, MAIN_WINDOW, path, false);
     let (tab_id, initial_subtitles, initial_scans) = driver.with(|app| {
         let tab = app.main_window.active().unwrap();
         (
@@ -688,11 +710,12 @@ fn manual_save_and_close_save_refuse_to_overwrite_external_disk_edits() {
     let path = dir.join("shared.md");
     fs::write(&path, "initial").unwrap();
 
-    driver.send(Msg::OpenFilePath(MAIN_WINDOW, path.clone(), false));
+    open_file(&mut driver, MAIN_WINDOW, path.clone(), false);
     driver.with(|app| app.main_window.active().unwrap().handle.insert("local "));
     fs::write(&path, "external edit from another tool").unwrap();
 
     driver.send(Msg::Save(MAIN_WINDOW));
+    settle_io(&mut driver);
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
         "external edit from another tool",
@@ -705,6 +728,7 @@ fn manual_save_and_close_save_refuse_to_overwrite_external_disk_edits() {
 
     driver.send(Msg::CloseTab(MAIN_WINDOW, 0));
     driver.press("Save");
+    settle_io(&mut driver);
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
         "external edit from another tool",
@@ -712,6 +736,7 @@ fn manual_save_and_close_save_refuse_to_overwrite_external_disk_edits() {
     );
 
     driver.send(Msg::OverwriteDisk(MAIN_WINDOW));
+    settle_io(&mut driver);
     assert_eq!(fs::read_to_string(&path).unwrap(), "local initial");
 
     let _ = fs::remove_dir_all(dir);
@@ -725,8 +750,8 @@ fn closing_window_with_multiple_dirty_tabs_and_save_as_on_close() {
     fs::write(&a, "a").unwrap();
     fs::write(&b, "b").unwrap();
 
-    driver.send(Msg::OpenFilePath(MAIN_WINDOW, a, false));
-    driver.send(Msg::OpenFilePath(MAIN_WINDOW, b, false));
+    open_file(&mut driver, MAIN_WINDOW, a, false);
+    open_file(&mut driver, MAIN_WINDOW, b, false);
     driver.with(|app| {
         app.main_window.tabs[0].handle.insert("1 ");
         app.main_window.tabs[1].handle.insert("2 ");
@@ -753,6 +778,7 @@ fn closing_window_with_multiple_dirty_tabs_and_save_as_on_close() {
     driver.send(Msg::CloseTab(MAIN_WINDOW, 2));
     driver.press("Save");
     driver.send(Msg::SaveAsChosen(MAIN_WINDOW, untitled_id, saved_path));
+    settle_io(&mut driver);
     assert_eq!(
         driver.with(|app| app.main_window.tabs.len()),
         2,
@@ -770,8 +796,8 @@ fn refusing_cross_window_drag_of_sole_tab_restores_source_window() {
     fs::write(&a, "# A\n").unwrap();
     fs::write(&b, "# B\n").unwrap();
 
-    driver.send(Msg::OpenFilePath(MAIN_WINDOW, a, false));
-    driver.send(Msg::OpenFilePath(MAIN_WINDOW, b, true));
+    open_file(&mut driver, MAIN_WINDOW, a, false);
+    open_file(&mut driver, MAIN_WINDOW, b, true);
     let other_id = driver.with(|app| app.extra_windows[0].id);
     assert_eq!(driver.window_count(), 2);
 
@@ -799,12 +825,13 @@ fn poll_fingerprints_detects_inactive_tab_changes_and_save_as_blocks_duplicates(
     fs::write(&a, "a1").unwrap();
     fs::write(&b, "b1").unwrap();
 
-    driver.send(Msg::OpenFilePath(MAIN_WINDOW, a.clone(), false));
-    driver.send(Msg::OpenFilePath(MAIN_WINDOW, b, false));
+    open_file(&mut driver, MAIN_WINDOW, a.clone(), false);
+    open_file(&mut driver, MAIN_WINDOW, b, false);
     assert_eq!(driver.with(|app| app.main_window.active_tab), 1);
 
     fs::write(&a, "a externally changed").unwrap();
     driver.send(Msg::PollFingerprints);
+    settle_io(&mut driver);
     assert_eq!(
         driver.with(|app| app.main_window.tabs[0].disk_conflict),
         Some(DiskConflict::ModifiedExternally),
@@ -813,6 +840,7 @@ fn poll_fingerprints_detects_inactive_tab_changes_and_save_as_blocks_duplicates(
 
     let tab_b_id = driver.with(|app| app.main_window.tabs[1].id);
     driver.send(Msg::SaveAsChosen(MAIN_WINDOW, tab_b_id, a.clone()));
+    settle_io(&mut driver);
     assert_ne!(
         driver.with(|app| app.main_window.tabs[1].path.clone()),
         Some(a),
@@ -863,6 +891,44 @@ fn recovery_alert_preserves_backup_on_defer_restore_and_read_failure() {
         "recovered text\r\n"
     );
     assert!(backup::read_content(&backups, &record.backup_id).is_ok());
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn portal_error_close_others_notice_and_save_refreshes_folder_sidebar() {
+    let (mut driver, dir) = new_driver("portal-close-refresh");
+    let notes = dir.join("notes");
+    fs::create_dir_all(&notes).unwrap();
+    let existing = notes.join("one.md");
+    fs::write(&existing, "# One\n").unwrap();
+
+    open_folder(&mut driver, MAIN_WINDOW, notes.clone());
+    assert!(driver.shows("one.md"));
+
+    // Portal errors surface as user-visible toasts.
+    driver.send(Msg::PortalError(MAIN_WINDOW, "portal busy".to_owned()));
+    assert!(driver.shows("Could not open file dialog: portal busy"));
+
+    // Saving a new file inside the open folder refreshes the sidebar listing off-thread.
+    let tab_id = driver.with(|app| {
+        let tab = app.main_window.active().unwrap();
+        tab.handle.insert("# Added\n");
+        tab.id
+    });
+    driver.send(Msg::SaveAsChosen(
+        MAIN_WINDOW,
+        tab_id,
+        notes.join("added.md"),
+    ));
+    settle_io(&mut driver);
+    assert!(driver.shows("added.md"));
+
+    // Close Others notifies the user when modified tabs are kept open.
+    open_file(&mut driver, MAIN_WINDOW, existing, false);
+    driver.with(|app| app.main_window.tabs[0].handle.insert("unsaved "));
+    driver.send(Msg::CloseOtherTabs(MAIN_WINDOW, 1));
+    assert!(driver.shows("Kept 1 unsaved tab open"));
 
     let _ = fs::remove_dir_all(dir);
 }

@@ -138,14 +138,21 @@ markdown-files = Файли Markdown
 all-files = Усі файли
 html-files = Файли HTML
 pdf-files = Файли PDF
-error-open-file = Не вдалося відкрити «{ $name }»
-error-save-file = Не вдалося зберегти «{ $name }»
+error-open-file = Не вдалося відкрити «{ $name }»: { $reason }
+error-file-too-large = Файл «{ $name }» занадто великий для відкриття
+error-save-file = Не вдалося зберегти «{ $name }»: { $reason }
 error-save-already-open = «{ $name }» уже відкрито в іншій вкладці
-error-export = Не вдалося експортувати файл
+error-file-dialog = Не вдалося відкрити діалог вибору файлів: { $error }
+error-export = Не вдалося експортувати файл: { $reason }
 exported-file = Експортовано «{ $name }»
 saved-file = Збережено «{ $name }»
-autosave-failed = Не вдалося автоматично зберегти «{ $name }»
+autosave-failed = Не вдалося автоматично зберегти «{ $name }»: { $reason }
 folder-missing = Теки «{ $name }» більше не існує
+unsaved-tabs-kept = { $count ->
+    [one] Залишено відкритою { $count } незбережену вкладку
+    [few] Залишено відкритими { $count } незбережені вкладки
+   *[other] Залишено відкритими { $count } незбережених вкладок
+}
 
 shortcuts-documents = Документи
 shortcuts-editing = Редагування
