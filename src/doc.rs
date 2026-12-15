@@ -142,6 +142,7 @@ pub struct DocumentTab {
     pub handle: CodeEditorHandle,
     pub highlighter: Rc<dyn SyntaxHighlighter>,
     pub path: Option<PathBuf>,
+    pub canonical_path: Option<PathBuf>,
     cached_title: Rc<str>,
     pub fingerprint: Option<FileFingerprint>,
     pub disk_conflict: Option<DiskConflict>,
@@ -197,6 +198,7 @@ impl DocumentTab {
         id: u64,
         handle: CodeEditorHandle,
         path: Option<PathBuf>,
+        canonical_path: Option<PathBuf>,
         fingerprint: Option<FileFingerprint>,
         backup_id: String,
     ) -> Self {
@@ -222,6 +224,7 @@ impl DocumentTab {
             handle,
             highlighter: Rc::new(MarkdownHighlighter::new()),
             path,
+            canonical_path,
             cached_title,
             fingerprint,
             disk_conflict: None,
@@ -251,18 +254,26 @@ impl DocumentTab {
 
     pub fn new_untitled(id: u64) -> Self {
         let backup_id = backup::untitled_backup_id(backup::new_instance_id().wrapping_add(id));
-        Self::from_parts(id, CodeEditorHandle::new(), None, None, backup_id)
+        Self::from_parts(id, CodeEditorHandle::new(), None, None, None, backup_id)
     }
 
     pub fn from_file(
         id: u64,
         path: PathBuf,
+        canonical_path: Option<PathBuf>,
         text: &str,
         fingerprint: Option<FileFingerprint>,
     ) -> Self {
         let handle = CodeEditorHandle::from_str(text);
-        let backup_id = backup::backup_id_for_path(&path);
-        Self::from_parts(id, handle, Some(path), fingerprint, backup_id)
+        let backup_id = backup::backup_id_for_path(canonical_path.as_deref().unwrap_or(&path));
+        Self::from_parts(
+            id,
+            handle,
+            Some(path),
+            canonical_path,
+            fingerprint,
+            backup_id,
+        )
     }
 
     pub fn from_recovery(id: u64, record: &BackupRecord, text: &str) -> Self {
@@ -288,7 +299,15 @@ impl DocumentTab {
             },
             None => (None, None),
         };
-        let mut tab = Self::from_parts(id, handle, path, fingerprint, record.backup_id.clone());
+        let canonical_path = path.as_deref().and_then(|p| std::fs::canonicalize(p).ok());
+        let mut tab = Self::from_parts(
+            id,
+            handle,
+            path,
+            canonical_path,
+            fingerprint,
+            record.backup_id.clone(),
+        );
         tab.recovered_dirty = true;
         tab.disk_conflict = disk_conflict;
         tab
@@ -304,9 +323,10 @@ impl DocumentTab {
         self.handle.load_text(text);
     }
 
-    pub fn set_path(&mut self, path: Option<PathBuf>) {
+    pub fn set_path(&mut self, path: Option<PathBuf>, canonical_path: Option<PathBuf>) {
         self.cached_title = compute_title(path.as_deref());
         self.path = path;
+        self.canonical_path = canonical_path;
     }
 
     pub fn set_details_open(&mut self, id: usize, open: bool) {
@@ -708,9 +728,9 @@ mod tests {
 
     #[test]
     fn disambiguates_duplicate_tab_filenames_with_parent_folder() {
-        let a = DocumentTab::from_file(1, PathBuf::from("/proj/docs/README.md"), "", None);
-        let b = DocumentTab::from_file(2, PathBuf::from("/proj/api/README.md"), "", None);
-        let c = DocumentTab::from_file(3, PathBuf::from("/proj/NOTES.md"), "", None);
+        let a = DocumentTab::from_file(1, PathBuf::from("/proj/docs/README.md"), None, "", None);
+        let b = DocumentTab::from_file(2, PathBuf::from("/proj/api/README.md"), None, "", None);
+        let c = DocumentTab::from_file(3, PathBuf::from("/proj/NOTES.md"), None, "", None);
         assert_eq!(
             disambiguated_subtitles(&[a, b, c]),
             vec![Some("docs".to_owned()), Some("api".to_owned()), None]

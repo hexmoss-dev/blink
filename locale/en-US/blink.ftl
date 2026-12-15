@@ -132,14 +132,20 @@ markdown-files = Markdown Files
 all-files = All Files
 html-files = HTML Files
 pdf-files = PDF Files
-error-open-file = Could not open "{ $name }"
-error-save-file = Could not save “{ $name }”
+error-open-file = Could not open “{ $name }”: { $reason }
+error-file-too-large = “{ $name }” is too large to open
+error-save-file = Could not save “{ $name }”: { $reason }
 error-save-already-open = “{ $name }” is already open in another tab
-error-export = Could not export the file
-exported-file = Exported "{ $name }"
-saved-file = Saved "{ $name }"
-autosave-failed = Autosave of "{ $name }" failed
-folder-missing = The folder "{ $name }" no longer exists
+error-file-dialog = Could not open file dialog: { $error }
+error-export = Could not export the file: { $reason }
+exported-file = Exported “{ $name }”
+saved-file = Saved “{ $name }”
+autosave-failed = Autosave of “{ $name }” failed: { $reason }
+folder-missing = The folder “{ $name }” no longer exists
+unsaved-tabs-kept = { $count ->
+    [one] Kept { $count } unsaved tab open
+   *[other] Kept { $count } unsaved tabs open
+}
 
 shortcuts-documents = Documents
 shortcuts-editing = Editing
