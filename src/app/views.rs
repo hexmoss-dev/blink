@@ -62,7 +62,7 @@ pub(super) struct ActiveTabSnapshot {
     pub cursor_col: usize,
     pub word_count: usize,
     pub char_count: usize,
-    pub preview: Option<Rc<PreviewDoc>>,
+    pub preview: Option<(Rc<PreviewDoc>, u64)>,
 }
 
 /// Lightweight snapshot used to render main and secondary document windows.
@@ -80,7 +80,8 @@ pub(super) struct WindowSnapshot {
     pub taking_tab: bool,
     pub dragged_tab: Option<usize>,
     pub content_width: i32,
-    pub width: f32,
+    pub page_width: f32,
+    pub preview_width: f32,
     pub settings: Rc<Settings>,
     pub window_title: String,
     pub overlays: Vec<WindowOverlay>,
@@ -157,7 +158,16 @@ impl WindowSnapshot {
             taking_tab,
             dragged_tab,
             content_width: win.content_width,
-            width: win.width,
+            page_width: if win.page_width > 0.0 {
+                win.page_width
+            } else {
+                win.width
+            },
+            preview_width: if win.preview_width > 0.0 {
+                win.preview_width
+            } else {
+                win.width
+            },
             settings: Rc::clone(settings),
             window_title: win.window_title(),
             overlays,
@@ -175,25 +185,14 @@ fn build_page_chrome(
     content: View<Msg>,
 ) -> Page<Msg> {
     let win_id = win.id;
-    let mode_switcher = toggle_group(
+    let mode_switcher = view_switcher(
         [
-            Toggle::text(
-                crate::tr!("mode-edit"),
-                Msg::SetViewMode(win_id, ViewMode::Source),
-            )
-            .tooltip(crate::tr!("mode-edit-tooltip")),
-            Toggle::text(
-                crate::tr!("mode-preview"),
-                Msg::SetViewMode(win_id, ViewMode::Preview),
-            )
-            .tooltip(crate::tr!("mode-preview-tooltip")),
-            Toggle::text(
-                crate::tr!("mode-split"),
-                Msg::SetViewMode(win_id, ViewMode::Split),
-            )
-            .tooltip(crate::tr!("mode-split-tooltip")),
+            crate::tr!("mode-edit"),
+            crate::tr!("mode-preview"),
+            crate::tr!("mode-split"),
         ],
-        Some(win.view_mode.index()),
+        win.view_mode.index(),
+        move |idx| Msg::SetViewMode(win_id, ViewMode::from_index(idx)),
     );
     let has_tab = active_tab.is_some();
     let (focus_icon, focus_tip) = if win.focus_mode {
@@ -219,6 +218,9 @@ fn build_page_chrome(
         )
         .action(icon_button(focus_icon, focus_tip).on_press(Msg::ToggleFocusMode(win_id)))
         .toolbar_hidden(win.focus_mode);
+    if let Some(tab) = active_tab {
+        page = page.title(tab.title.to_string());
+    }
     if let Some(pinned) = build_pinned_chrome(win, active_tab) {
         page = page.pinned(pinned);
     }
@@ -291,6 +293,7 @@ fn wrap_drop_target(
     let halo = drop_hover.then(|| drop_halo(cx));
     overlay![content.into(), ..halo]
         .expand()
+        .on_placed(move |placed| Msg::PagePlaced(win_id, placed.width))
         .on_drop(move |event| handle_file_drop(win_id, event))
         .into()
 }
@@ -354,14 +357,13 @@ fn attach_shortcuts(
         .shortcut("<Control>minus", Msg::ZoomOut)
         .shortcut("<Control>0", Msg::ZoomReset)
         .shortcut("<Control>comma", Msg::OpenPreferences)
-        .shortcut("F11", Msg::ToggleFocusMode(win_id))
-        .shortcut("F9", Msg::ToggleSidebar(win_id));
+        .shortcut("F11", Msg::ToggleFocusMode(win_id));
 
     if !has_modal_overlay {
-        if focus_mode {
-            body = body.shortcut("Escape", Msg::ExitFocusMode(win_id));
-        } else if active_tab.is_some_and(|t| t.search.open) {
+        if active_tab.is_some_and(|t| t.search.open) {
             body = body.shortcut("Escape", Msg::CloseSearch(win_id));
+        } else if focus_mode {
+            body = body.shortcut("Escape", Msg::ExitFocusMode(win_id));
         }
     }
     body
@@ -426,21 +428,22 @@ fn build_pinned_chrome(
     win: &WindowSnapshot,
     active_tab: Option<&ActiveTabSnapshot>,
 ) -> Option<View<Msg>> {
-    if win.focus_mode {
-        return None;
-    }
     let mut rows: Vec<View<Msg>> = Vec::new();
-    if win.tabs.len() > 1 || win.taking_tab {
+    if !win.focus_mode && (win.tabs.len() > 1 || win.taking_tab) {
         rows.push(build_tab_bar_row(win));
     }
     if let Some(tab) = active_tab {
         if let Some(conflict) = tab.disk_conflict {
             rows.push(build_conflict_banner(
-                win.id, tab.id, &tab.title, conflict, win.width,
+                win.id,
+                tab.id,
+                &tab.title,
+                conflict,
+                win.page_width,
             ));
         }
         if tab.search.open {
-            rows.push(build_search_bar(win.id, tab, win.view_mode, win.width));
+            rows.push(build_search_bar(win.id, tab, win.view_mode, win.page_width));
         }
     }
     (!rows.is_empty()).then(|| column(rows).spacing(4.0).expand_width().into())
@@ -518,8 +521,8 @@ fn build_search_bar(
     column(rows)
         .spacing(6.0)
         .padding(Insets::xy(12.0, 8.0))
-        .background(Paint::Foreground(0.05))
-        .border(1.0, Paint::Foreground(0.12))
+        .background(paint::CARD)
+        .border(1.0, paint::CARD_RIM)
         .radius(10.0)
         .margin(Insets::x(10.0))
         .expand_width()
@@ -529,22 +532,14 @@ fn build_search_bar(
 
 fn build_find_entry_pill(win_id: u64, query: &str, narrow: bool) -> View<Msg> {
     let min_entry_w = if narrow { 100.0 } else { 180.0 };
-    let find_entry = entry(query)
-        .placeholder(crate::tr!("search-placeholder"))
-        .on_input(move |q| Msg::SearchQueryChanged(win_id, q))
-        .on_submit(Msg::FindNext(win_id))
-        .accessible_name(crate::tr!("search-placeholder"))
-        .align(Align::Fill, Align::Center)
-        .margin(Insets::x(10.0))
-        .key(("find-entry", win_id));
-    overlay![find_entry]
-        .min_size(min_entry_w, SEARCH_FIELD_HEIGHT)
-        .radius(SEARCH_FIELD_RADIUS)
-        .clip()
-        .background(Paint::Foreground(0.1))
-        .focus_within()
-        .expand_width()
-        .into()
+    search_entry(query, crate::tr!("search-placeholder"), move |q| {
+        Msg::SearchQueryChanged(win_id, q)
+    })
+    .on_submit(Msg::FindNext(win_id))
+    .min_size(min_entry_w, SEARCH_FIELD_HEIGHT)
+    .expand_width()
+    .key(("find-entry", win_id))
+    .into()
 }
 
 fn build_find_rows(
@@ -564,7 +559,7 @@ fn build_find_rows(
             .into()
     });
     let case_tip = crate::tr!("case-sensitive");
-    let case_btn = button("Aa")
+    let case_btn = button(crate::tr!("match-case-label"))
         .small()
         .min_size(TOGGLE_PILL_MIN_WIDTH, 28.0)
         .tooltip(case_tip.clone())
@@ -648,7 +643,7 @@ fn build_replace_rows(
         .min_size(min_entry_w, SEARCH_FIELD_HEIGHT)
         .radius(SEARCH_FIELD_RADIUS)
         .clip()
-        .background(Paint::Foreground(0.1))
+        .background(paint::CONTROL)
         .focus_within()
         .expand_width();
     let replace_one = button(crate::tr!("replace"))
@@ -700,7 +695,7 @@ fn build_main_content(
     }
 
     let show_doc_title = win.tabs.len() == 1;
-    let status_bar = build_status_bar(tab, show_doc_title, win.width);
+    let status_bar = build_status_bar(tab, win.view_mode, show_doc_title, win.page_width);
     col![pane.expand(), status_bar]
         .align(Align::Fill, Align::Fill)
         .expand()
@@ -719,10 +714,10 @@ fn build_split_panes(win: &WindowSnapshot, tab: &ActiveTabSnapshot, dark_mode: b
         bottom: 8.0,
         left: 8.0,
     };
-    if win.width < NARROW_SPLIT_WIDTH {
+    if win.page_width < NARROW_SPLIT_WIDTH {
         let divider = empty()
             .min_size(0.0, 1.0)
-            .background(Paint::Foreground(0.12))
+            .background(Paint::Foreground(style::LINE))
             .expand_width()
             .hidden_from_access();
         col![source, divider, preview]
@@ -734,7 +729,7 @@ fn build_split_panes(win: &WindowSnapshot, tab: &ActiveTabSnapshot, dark_mode: b
     } else {
         let divider = empty()
             .min_size(1.0, 0.0)
-            .background(Paint::Foreground(0.12))
+            .background(Paint::Foreground(style::LINE))
             .align(Align::Start, Align::Fill)
             .hidden_from_access();
         row![source, divider, preview]
@@ -764,10 +759,9 @@ fn build_source_pane(win: &WindowSnapshot, tab: &ActiveTabSnapshot) -> View<Msg>
         .key(("editor", tab_id));
 
     if win.view_mode == ViewMode::Source {
-        let side_pad = ((win.width - win.content_width as f32) / 2.0).max(0.0);
         col![editor.expand()]
-            .padding(Insets::x(side_pad))
-            .align(Align::Fill, Align::Fill)
+            .max_width(win.content_width as f32)
+            .align(Align::Center, Align::Fill)
             .expand()
             .into()
     } else {
@@ -779,9 +773,11 @@ struct PreviewMemo {
     win_id: u64,
     tab_id: u64,
     doc: Rc<PreviewDoc>,
+    buffer_version: u64,
     dark_mode: bool,
     font_size_bits: u32,
     content_width_bits: u32,
+    pane_width_bits: u32,
     text_font: Option<String>,
     monospace_font: Option<String>,
     details_rev: u64,
@@ -795,9 +791,11 @@ impl PartialEq for PreviewMemo {
         self.win_id == other.win_id
             && self.tab_id == other.tab_id
             && Rc::ptr_eq(&self.doc, &other.doc)
+            && self.buffer_version == other.buffer_version
             && self.dark_mode == other.dark_mode
             && self.font_size_bits == other.font_size_bits
             && self.content_width_bits == other.content_width_bits
+            && self.pane_width_bits == other.pane_width_bits
             && self.text_font == other.text_font
             && self.monospace_font == other.monospace_font
             && self.details_rev == other.details_rev
@@ -821,18 +819,22 @@ fn render_memoized_preview(data: &PreviewMemo) -> View<Msg> {
     PREVIEW_RENDERS.with(|c| c.set(c.get().saturating_add(1)));
     let win_id = data.win_id;
     let tab_id = data.tab_id;
+    let buffer_version = data.buffer_version;
     let opts = PreviewViewOpts {
         tab_id,
         dark_mode: data.dark_mode,
         font_size: f32::from_bits(data.font_size_bits),
         content_width: f32::from_bits(data.content_width_bits),
+        pane_width: f32::from_bits(data.pane_width_bits),
         text_font: data.text_font.as_deref(),
         monospace_font: data.monospace_font.as_deref(),
         details_open: &data.details_open,
         search: &data.search,
         active_match: data.active_match,
         on_link: Rc::new(move |href| Msg::PreviewLink(win_id, href)),
-        on_toggle_task: Rc::new(move |offset| Msg::ToggleTask(win_id, tab_id, offset)),
+        on_toggle_task: Rc::new(move |offset| {
+            Msg::ToggleTask(win_id, tab_id, offset, buffer_version)
+        }),
         on_toggle_details: Rc::new(move |id, next_open| {
             Msg::ToggleDetails(win_id, tab_id, id, next_open)
         }),
@@ -842,16 +844,19 @@ fn render_memoized_preview(data: &PreviewMemo) -> View<Msg> {
 }
 
 fn build_preview_pane(win: &WindowSnapshot, tab: &ActiveTabSnapshot, dark_mode: bool) -> View<Msg> {
+    let win_id = win.id;
     let tab_id = tab.id;
     let rendered = match &tab.preview {
-        Some(doc) => memo(
+        Some((doc, buffer_version)) => memo(
             PreviewMemo {
-                win_id: win.id,
+                win_id,
                 tab_id,
                 doc: Rc::clone(doc),
+                buffer_version: *buffer_version,
                 dark_mode,
                 font_size_bits: win.settings.preview_font_size().to_bits(),
                 content_width_bits: (win.content_width as f32).to_bits(),
+                pane_width_bits: win.preview_width.to_bits(),
                 text_font: win.settings.optional_text_font().map(str::to_owned),
                 monospace_font: win.settings.optional_monospace_font().map(str::to_owned),
                 details_rev: tab.details_rev,
@@ -865,11 +870,17 @@ fn build_preview_pane(win: &WindowSnapshot, tab: &ActiveTabSnapshot, dark_mode: 
     };
     scroll(Axis::Down, rendered)
         .expand()
+        .on_placed(move |placed| Msg::PreviewPlaced(win_id, placed.width))
         .key(("preview-scroll", tab_id))
         .into()
 }
 
-fn build_status_bar(tab: &ActiveTabSnapshot, show_doc_title: bool, window_width: f32) -> View<Msg> {
+fn build_status_bar(
+    tab: &ActiveTabSnapshot,
+    view_mode: ViewMode,
+    show_doc_title: bool,
+    window_width: f32,
+) -> View<Msg> {
     let narrow = window_width < 520.0;
     let words = crate::tr!("word-count", count = tab.word_count);
     let chars = crate::tr!("char-count", count = tab.char_count);
@@ -891,22 +902,26 @@ fn build_status_bar(tab: &ActiveTabSnapshot, show_doc_title: bool, window_width:
             .align(Align::Start, Align::Center)
             .into()
     });
-    let pos = crate::tr!(
-        "cursor-position",
-        line = tab.cursor_line,
-        col = tab.cursor_col
-    );
-    let bar = row![
-        ..doc_label,
-        label(stats)
-            .font(Font::SMALL)
-            .opacity(DIM)
-            .align(Align::Start, Align::Center),
-        empty().expand_width(),
+    let cursor_label: Option<View<Msg>> = view_mode.shows_source().then(|| {
+        let pos = crate::tr!(
+            "cursor-position",
+            line = tab.cursor_line,
+            col = tab.cursor_col
+        );
         label(pos)
             .font(Font::SMALL.tabular())
             .opacity(DIM)
-            .align(Align::End, Align::Center),
+            .align(Align::End, Align::Center)
+            .into()
+    });
+    let bar = row![
+        ..doc_label,
+        label(stats)
+            .font(Font::SMALL.tabular())
+            .opacity(DIM)
+            .align(Align::Start, Align::Center),
+        empty().expand_width(),
+        ..cursor_label,
     ]
     .spacing(12.0)
     .padding(Insets::xy(16.0, 5.0))
@@ -915,7 +930,7 @@ fn build_status_bar(tab: &ActiveTabSnapshot, show_doc_title: bool, window_width:
     col![
         empty()
             .min_size(0.0, 1.0)
-            .background(Paint::Foreground(0.1))
+            .background(Paint::Foreground(style::LINE))
             .expand_width()
             .hidden_from_access(),
         bar,
@@ -1008,9 +1023,10 @@ fn collect_folder_rows(
                     .expand_width(),
             ]
             .spacing(6.0)
+            .min_size(0.0, 40.0)
             .padding(Insets::new(5.0, 10.0, 5.0, 8.0 + indent))
             .radius(8.0)
-            .hover_background(Paint::Foreground(0.06))
+            .hover_background(paint::ROW_HOVER)
             .on_press(Msg::ToggleFolderNode(win_id, entry.path.clone()))
             .role(Role::Button)
             .accessible_name(entry.name.clone())
@@ -1023,34 +1039,43 @@ fn collect_folder_rows(
             let is_active = active_path == Some(entry.path.as_path());
             let path = entry.path.clone();
             let path_menu = entry.path.clone();
-            let file_row = row![
-                icon("text-x-generic-symbolic", 14.0).align(Align::Center, Align::Center),
-                label(entry.name.clone())
-                    .ellipsize()
-                    .align(Align::Start, Align::Center)
-                    .expand_width(),
-            ]
-            .spacing(6.0)
-            .padding(Insets::new(6.0, 10.0, 6.0, 12.0 + indent))
-            .radius(8.0)
-            .hover_background(Paint::Foreground(0.06))
-            .on_press(Msg::OpenFilePath(win_id, path, false))
-            .context_menu(move || {
-                let p = path_menu.clone();
-                menu(vec![vec![
-                    MenuItem::new(
-                        crate::tr!("open-in-new-window"),
-                        Msg::OpenFilePath(win_id, p.clone(), true),
-                    ),
-                    MenuItem::new(crate::tr!("copy-path"), Msg::CopyPath(win_id, p.clone())),
-                    MenuItem::new(crate::tr!("show-in-files"), Msg::ShowInFiles(p)),
-                ]])
-            })
-            .role(Role::Button)
-            .accessible_name(entry.name.clone())
-            .key(("folder-file", entry.path.clone()));
+            let file_icon =
+                icon("text-x-generic-symbolic", 14.0).align(Align::Center, Align::Center);
+            let file_label = label(entry.name.clone())
+                .ellipsize()
+                .align(Align::Start, Align::Center)
+                .expand_width();
+            let (file_icon, file_label) = if is_active {
+                (
+                    file_icon.color(paint::ACCENT_TEXT),
+                    file_label.color(paint::ACCENT_TEXT),
+                )
+            } else {
+                (file_icon, file_label)
+            };
+            let file_row = row![file_icon, file_label]
+                .spacing(6.0)
+                .min_size(0.0, 40.0)
+                .padding(Insets::new(6.0, 10.0, 6.0, 12.0 + indent))
+                .radius(8.0)
+                .hover_background(paint::ROW_HOVER)
+                .on_press(Msg::OpenFilePath(win_id, path, false))
+                .context_menu(move || {
+                    let p = path_menu.clone();
+                    menu(vec![vec![
+                        MenuItem::new(
+                            crate::tr!("open-in-new-window"),
+                            Msg::OpenFilePath(win_id, p.clone(), true),
+                        ),
+                        MenuItem::new(crate::tr!("copy-path"), Msg::CopyPath(win_id, p.clone())),
+                        MenuItem::new(crate::tr!("show-in-files"), Msg::ShowInFiles(p)),
+                    ]])
+                })
+                .role(Role::Button)
+                .accessible_name(entry.name.clone())
+                .key(("folder-file", entry.path.clone()));
             let styled_row: View<Msg> = if is_active {
-                file_row.background(Paint::Foreground(0.1)).into()
+                file_row.background(paint::ACCENT_SOFT).into()
             } else {
                 file_row.into()
             };

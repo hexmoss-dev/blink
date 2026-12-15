@@ -1,4 +1,7 @@
+translator-credits = sachesi <xsachesi@pm.me>
 app-summary = Редагуйте Markdown із живим переглядом
+window-title = { $name } — Blink
+window-title-modified = • { $name } — Blink
 untitled-document = Документ без назви
 untitled-filename = Без назви.md
 untitled-stem = Без назви
@@ -26,7 +29,6 @@ export-pdf = Експортувати в PDF…
 focus-mode = Режим фокусування
 exit-focus-mode = Вийти з режиму фокусування
 preferences = Параметри
-show-sidebar = Показати бічну панель
 content-width = Ширина вмісту
 content-width-px = { $width } пкс
 
@@ -71,6 +73,7 @@ close-search = Закрити пошук
 replace = Замінити
 replace-all = Замінити все
 case-sensitive = Враховувати регістр
+match-case-label = Aa
 no-matches = Немає збігів
 match-of-total = { $total ->
     [one] { $current } з { $total } збігу

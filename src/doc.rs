@@ -38,6 +38,14 @@ impl ViewMode {
         }
     }
 
+    pub const fn from_index(index: usize) -> Self {
+        match index {
+            0 => Self::Source,
+            1 => Self::Preview,
+            _ => Self::Split,
+        }
+    }
+
     pub const fn shows_source(self) -> bool {
         matches!(self, Self::Source | Self::Split)
     }
@@ -452,7 +460,7 @@ impl DocumentTab {
         font_size: f32,
         text_font: Option<&str>,
         monospace_font: Option<&str>,
-    ) -> Rc<PreviewDoc> {
+    ) -> (Rc<PreviewDoc>, u64) {
         let buffer_version = self.handle.version();
         let font_size_bits = font_size.to_bits();
         let base_dir = self.base_dir();
@@ -465,7 +473,7 @@ impl DocumentTab {
                 && cached.key.base_dir.as_deref() == base_dir;
             if style_same && (cached.key.buffer_version == buffer_version || self.preview_deferred)
             {
-                return Rc::clone(&cached.doc);
+                return (Rc::clone(&cached.doc), cached.key.buffer_version);
             }
         }
         let key = PreviewKey {
@@ -492,7 +500,7 @@ impl DocumentTab {
             key,
             doc: Rc::clone(&doc),
         });
-        doc
+        (doc, buffer_version)
     }
 
     pub fn cached_preview(&self) -> Option<Rc<PreviewDoc>> {

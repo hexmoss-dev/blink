@@ -13,4 +13,4 @@ Categories=Utility;TextEditor;
 Keywords=markdown;md;editor;text;preview;
 Keywords[uk]=markdown;md;editor;text;preview;редактор;текст;перегляд;
 StartupNotify=true
-MimeType=text/markdown;
+MimeType=text/markdown;text/x-markdown;

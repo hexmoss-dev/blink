@@ -35,6 +35,12 @@ fn main() -> ExitCode {
     }
 
     let settings = config::Settings::load();
+    let translators = tr!("translator-credits");
+    let translators = if translators == "translator-credits" {
+        String::new()
+    } else {
+        translators
+    };
     let about = About::default()
         .icon(config::APP_ID)
         .name("Blink")
@@ -44,7 +50,7 @@ fn main() -> ExitCode {
         .website("https://github.com/meridian-de/blink")
         .issues("https://github.com/meridian-de/blink/issues")
         .comments(tr!("app-summary"))
-        .translators("sachesi <xsachesi@pm.me>");
+        .translators(translators);
 
     let shortcuts = vec![
         ShortcutSection::new(
@@ -66,6 +72,8 @@ fn main() -> ExitCode {
                 (tr!("shortcut-link"), "<Control>k"),
                 (tr!("find"), "<Control>f"),
                 (tr!("find-replace"), "<Control>h"),
+                (tr!("next-match"), "<Control>g"),
+                (tr!("previous-match"), "<Control><Shift>g"),
             ],
         ),
         ShortcutSection::new(
@@ -80,7 +88,6 @@ fn main() -> ExitCode {
                 (tr!("shortcut-zoom-out"), "<Control>minus"),
                 (tr!("shortcut-zoom-reset"), "<Control>0"),
                 (tr!("focus-mode"), "F11"),
-                (tr!("show-sidebar"), "F9"),
                 (tr!("preferences"), "<Control>comma"),
             ],
         ),
