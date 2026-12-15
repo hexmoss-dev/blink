@@ -106,8 +106,15 @@ pub struct Options {
     pub dark: Vec<Vec<CodeRun>>,
 }
 
+/// Largest image file embedded as a base64 `data:` URI during HTML export.
+const MAX_EXPORT_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
+
 /// An image file as a `data:` URI, when it is a recognized image format.
 fn image_data_uri(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    if meta.len() > MAX_EXPORT_IMAGE_BYTES {
+        return None;
+    }
     let bytes = std::fs::read(path).ok()?;
     let mime = guess_image_mime(path, &bytes)?;
     Some(format!(
@@ -122,7 +129,7 @@ fn guess_image_mime(path: &Path, bytes: &[u8]) -> Option<&'static str> {
     }
     let ext = path.extension().and_then(|e| e.to_str())?;
     if ext.eq_ignore_ascii_case("svg") {
-        let head = std::str::from_utf8(&bytes[..bytes.len().min(512)]).ok()?;
+        let head = String::from_utf8_lossy(&bytes[..bytes.len().min(512)]);
         if head.contains("<svg") {
             return Some("image/svg+xml");
         }
@@ -772,5 +779,20 @@ mod tests {
         assert!(!url_has_scheme("#anchor"));
         assert!(!url_has_scheme("./rel"));
         assert!(!url_has_scheme("page.html?q=1"));
+    }
+
+    #[test]
+    fn export_embeds_svg_with_multibyte_char_straddling_byte_512() {
+        let mut svg = String::from("<svg xmlns=\"http://www.w3.org/2000/svg\"><!-- ");
+        while svg.len() < 511 {
+            svg.push('a');
+        }
+        // 3-byte UTF-8 sequence straddles byte 512.
+        svg.push('€');
+        svg.push_str(" --></svg>");
+        assert_eq!(
+            guess_image_mime(Path::new("diagram.svg"), svg.as_bytes()),
+            Some("image/svg+xml")
+        );
     }
 }

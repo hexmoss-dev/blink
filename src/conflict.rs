@@ -5,8 +5,58 @@
 
 use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Cap on the original filename prefix in temporary sibling names so the full
+/// temp name stays under Linux's 255-byte `NAME_MAX`.
+const MAX_TMP_PREFIX_BYTES: usize = 160;
+const MAX_SYMLINK_HOPS: usize = 40;
+
+/// Resolves `path` through existing and dangling symlinks so atomic renames
+/// write to the symlink's target instead of replacing the link itself.
+fn resolve_write_target(path: &Path) -> io::Result<PathBuf> {
+    if let Ok(canonical) = fs::canonicalize(path) {
+        return Ok(canonical);
+    }
+    let mut current = path.to_path_buf();
+    for _ in 0..MAX_SYMLINK_HOPS {
+        let Ok(meta) = fs::symlink_metadata(&current) else {
+            return Ok(current);
+        };
+        if !meta.file_type().is_symlink() {
+            return Ok(current);
+        }
+        let target = fs::read_link(&current)?;
+        current = if target.is_absolute() {
+            target
+        } else {
+            current
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."))
+                .join(target)
+        };
+        if let Ok(canonical) = fs::canonicalize(&current) {
+            return Ok(canonical);
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "too many levels of symbolic links",
+    ))
+}
+
+fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
 
 /// Snapshot of a file's identity used to detect external modification.
 ///
@@ -44,10 +94,10 @@ impl FileFingerprint {
 /// is best-effort — the rename has already taken effect, so a flush failure does
 /// not roll it back.
 pub fn write_text_atomically(path: &Path, text: impl AsRef<[u8]>) -> io::Result<()> {
-    // Write through a symbolic link rather than over it: renaming onto the link would
-    // turn it into a regular file and leave the file it points at unchanged.
-    let resolved = fs::canonicalize(path).ok();
-    let path = resolved.as_deref().unwrap_or(path);
+    // Write through a symbolic link (even a dangling one) rather than over it:
+    // renaming onto the link would replace it with a regular file.
+    let target = resolve_write_target(path)?;
+    let path = target.as_path();
     let directory = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -56,13 +106,14 @@ pub fn write_text_atomically(path: &Path, text: impl AsRef<[u8]>) -> io::Result<
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("document");
+    let prefix = truncate_utf8(file_name, MAX_TMP_PREFIX_BYTES);
     let suffix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or_default();
     let tmp_path = directory.join(format!(
         ".{}.blink-tmp-{}-{}",
-        file_name,
+        prefix,
         std::process::id(),
         suffix
     ));
@@ -341,6 +392,36 @@ mod tests {
 
         let outcome = autosave_with_conflict_check(&path, "text", &snapshot);
         assert!(matches!(outcome, AutosaveOutcome::FileDeleted));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn atomic_write_handles_long_filename_and_dangling_symlink() {
+        let dir = unique_dir("long-and-dangling");
+        let long_name = format!("{}.md", "а".repeat(115)); // 233 UTF-8 bytes (< 255 NAME_MAX)
+        let long_path = dir.join(&long_name);
+        write_text_atomically(&long_path, "long ok").unwrap();
+        assert_eq!(fs::read_to_string(&long_path).unwrap(), "long ok");
+
+        #[cfg(unix)]
+        {
+            let target = dir.join("future-target.md");
+            let link = dir.join("dangling.md");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            write_text_atomically(&link, "through dangling link").unwrap();
+            assert!(
+                fs::symlink_metadata(&link)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink(),
+                "dangling symlink must stay a symlink"
+            );
+            assert_eq!(
+                fs::read_to_string(&target).unwrap(),
+                "through dangling link"
+            );
+        }
+
         let _ = fs::remove_dir_all(dir);
     }
 }
