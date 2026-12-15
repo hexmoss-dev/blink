@@ -119,6 +119,8 @@ pub struct DocWindow {
     pub drop_hover: bool,
     pub content_width: i32,
     pub width: f32,
+    pub page_width: f32,
+    pub preview_width: f32,
     tab_subtitles: Rc<[Option<String>]>,
     #[cfg(test)]
     subtitle_computes: usize,
@@ -138,6 +140,8 @@ impl DocWindow {
             drop_hover: false,
             content_width,
             width,
+            page_width: width,
+            preview_width: width,
             tab_subtitles: Rc::from([None]),
             #[cfg(test)]
             subtitle_computes: 0,
@@ -175,12 +179,12 @@ impl DocWindow {
 
     pub fn window_title(&self) -> String {
         match self.active() {
-            Some(tab) => {
-                let prefix = if tab.is_modified() { "• " } else { "" };
-                format!("{prefix}{} — Blink", tab.title_str())
+            Some(tab) if tab.is_modified() => {
+                crate::tr!("window-title-modified", name = tab.title())
             }
+            Some(tab) => crate::tr!("window-title", name = tab.title()),
             None => match &self.folder {
-                Some(folder) => format!("{} — Blink", folder.name()),
+                Some(folder) => crate::tr!("window-title", name = folder.name()),
                 None => String::from("Blink"),
             },
         }
@@ -222,6 +226,8 @@ pub enum Msg {
     ToggleSidebar(u64),
     SetContentWidth(u64, i32),
     WindowChanged(u64, WindowGeometry),
+    PagePlaced(u64, f32),
+    PreviewPlaced(u64, f32),
     RequestCloseWindow(u64),
     ConfirmCloseDiscard,
     ConfirmCloseSave,
@@ -318,7 +324,7 @@ pub enum Msg {
     FormatBold(u64),
     FormatItalic(u64),
     FormatLink(u64),
-    ToggleTask(u64, u64, usize),
+    ToggleTask(u64, u64, usize, u64),
     ToggleDetails(u64, u64, usize, bool),
     PreviewLink(u64, String),
     CopyCode(u64, u64, usize),
@@ -403,7 +409,7 @@ pub struct BlinkApp {
     prefs_text_font_search: String,
     prefs_mono_font_search: String,
     pub pending_close: Option<PendingClose>,
-    pending_after_save: Option<(u64, PendingAfterSave)>,
+    pending_after_save: Option<(u64, bool, PendingAfterSave)>,
     pub tab_drag: Option<TabDrag>,
     pub recovery_queue: Vec<BackupRecord>,
     autosave_timers: HashMap<u64, Timer>,
@@ -1404,7 +1410,7 @@ impl BlinkApp {
                 self.toast_win(win_id, crate::tr!("saved-file", name = name));
 
                 if cleanly_saved
-                    && let Some((pending_id, follow_up)) = self.pending_after_save
+                    && let Some((pending_id, _, follow_up)) = self.pending_after_save
                     && pending_id == tab_id
                 {
                     self.pending_after_save = None;
@@ -1420,7 +1426,7 @@ impl BlinkApp {
                 tracing::warn!("failed to save {}: {reason}", path.display());
                 if self
                     .pending_after_save
-                    .is_some_and(|(pending_id, _)| pending_id == tab_id)
+                    .is_some_and(|(pending_id, _, _)| pending_id == tab_id)
                 {
                     self.pending_after_save = None;
                 }
@@ -1451,6 +1457,9 @@ impl BlinkApp {
     }
 
     fn prompt_open_file(&self, win_id: u64) {
+        if !self.persist_settings {
+            return;
+        }
         let sender = self.sender.clone();
         let current_folder = self
             .window(win_id)
@@ -1479,6 +1488,9 @@ impl BlinkApp {
     }
 
     fn prompt_open_folder(&self, win_id: u64) {
+        if !self.persist_settings {
+            return;
+        }
         let sender = self.sender.clone();
         let asked = Asked::new(crate::tr!("open-folder")).folder(true);
         meridian_loop::Task::start(async move {
@@ -1498,6 +1510,9 @@ impl BlinkApp {
     }
 
     fn prompt_save_as(&self, win_id: u64) {
+        if !self.persist_settings {
+            return;
+        }
         let Some(win) = self.window(win_id) else {
             return;
         };
@@ -1529,6 +1544,9 @@ impl BlinkApp {
     }
 
     fn prompt_export(&self, win_id: u64, is_pdf: bool) {
+        if !self.persist_settings {
+            return;
+        }
         let Some(win) = self.window(win_id) else {
             return;
         };
@@ -2081,8 +2099,9 @@ impl BlinkApp {
             Msg::FormatBold(win_id) => self.apply_format(win_id, "**", "**"),
             Msg::FormatItalic(win_id) => self.apply_format(win_id, "*", "*"),
             Msg::FormatLink(win_id) => self.apply_format(win_id, "[", "](https://)"),
-            Msg::ToggleTask(win_id, tab_id, offset) => {
+            Msg::ToggleTask(win_id, tab_id, offset, preview_version) => {
                 if let Some((_, tab)) = self.find_tab_mut(tab_id)
+                    && tab.handle.version() == preview_version
                     && tab.toggle_task(offset)
                 {
                     self.refresh_active_search(win_id, true);
@@ -2382,12 +2401,36 @@ impl BlinkApp {
                 }
             }
             Msg::SetContentWidth(win_id, width) => {
+                self.settings_mut().content_width = width;
                 if let Some(win) = self.window_mut(win_id) {
                     win.content_width = width;
                 }
+                self.save_settings();
             }
             Msg::WindowChanged(win_id, geom) => {
                 return Dispatch::Handled(self.record_window_geometry(win_id, &geom));
+            }
+            Msg::PagePlaced(win_id, width) => {
+                let changed = width > 0.0
+                    && self.window_mut(win_id).is_some_and(|win| {
+                        let diff = (win.page_width - width).abs() > 0.5;
+                        if diff {
+                            win.page_width = width;
+                        }
+                        diff
+                    });
+                return Dispatch::Handled(changed);
+            }
+            Msg::PreviewPlaced(win_id, width) => {
+                let changed = width > 0.0
+                    && self.window_mut(win_id).is_some_and(|win| {
+                        let diff = (win.preview_width - width).abs() > 0.5;
+                        if diff {
+                            win.preview_width = width;
+                        }
+                        diff
+                    });
+                return Dispatch::Handled(changed);
             }
             Msg::RequestCloseWindow(win_id) => self.request_close_window(win_id),
             Msg::ConfirmCloseDiscard => self.confirm_close_discard(),
@@ -2531,12 +2574,13 @@ impl BlinkApp {
             self.close_window_force(win);
             return;
         };
-        self.pending_after_save = Some((tab_id, PendingAfterSave::CloseWindow { win }));
         if has_path {
+            self.pending_after_save = Some((tab_id, false, PendingAfterSave::CloseWindow { win }));
             if !self.start_save_tab_by_id(win, tab_id) {
                 self.pending_after_save = None;
             }
         } else {
+            self.pending_after_save = Some((tab_id, true, PendingAfterSave::CloseWindow { win }));
             self.activate_tab_by_id(win, tab_id);
             self.prompt_save_as(win);
         }
@@ -2549,13 +2593,15 @@ impl BlinkApp {
                     let has_path = self
                         .find_tab_mut(tab_id)
                         .is_some_and(|(_, t)| t.path.is_some());
-                    self.pending_after_save =
-                        Some((tab_id, PendingAfterSave::CloseTab { win, tab_id }));
                     if has_path {
+                        self.pending_after_save =
+                            Some((tab_id, false, PendingAfterSave::CloseTab { win, tab_id }));
                         if !self.start_save_tab_by_id(win, tab_id) {
                             self.pending_after_save = None;
                         }
                     } else {
+                        self.pending_after_save =
+                            Some((tab_id, true, PendingAfterSave::CloseTab { win, tab_id }));
                         self.activate_tab_by_id(win, tab_id);
                         self.prompt_save_as(win);
                     }
@@ -2573,7 +2619,7 @@ impl BlinkApp {
         {
             if self
                 .pending_after_save
-                .is_some_and(|(pending_id, _)| pending_id == tab_id)
+                .is_some_and(|(pending_id, _, _)| pending_id == tab_id)
             {
                 self.pending_after_save = None;
             }
@@ -2583,6 +2629,11 @@ impl BlinkApp {
             );
             self.toast_win(win_id, crate::tr!("error-save-already-open", name = name));
             return;
+        }
+        if let Some((pending_id, awaiting_dialog, _)) = self.pending_after_save.as_mut()
+            && *pending_id == tab_id
+        {
+            *awaiting_dialog = false;
         }
         let info = self
             .find_tab_mut(tab_id)
@@ -2639,7 +2690,9 @@ impl BlinkApp {
             Msg::SaveAsCanceled(tab_id) => {
                 if self
                     .pending_after_save
-                    .is_some_and(|(pending_id, _)| pending_id == tab_id)
+                    .is_some_and(|(pending_id, awaiting_dialog, _)| {
+                        pending_id == tab_id && awaiting_dialog
+                    })
                 {
                     self.pending_after_save = None;
                 }

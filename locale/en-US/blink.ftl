@@ -1,4 +1,7 @@
+translator-credits = translator-credits
 app-summary = Edit Markdown with a live preview
+window-title = { $name } — Blink
+window-title-modified = • { $name } — Blink
 untitled-document = Untitled Document
 untitled-filename = Untitled.md
 untitled-stem = Untitled
@@ -26,7 +29,6 @@ export-pdf = Export as PDF…
 focus-mode = Focus Mode
 exit-focus-mode = Exit Focus Mode
 preferences = Preferences
-show-sidebar = Show Sidebar
 content-width = Content Width
 content-width-px = { $width } px
 
@@ -70,6 +72,7 @@ close-search = Close Search
 replace = Replace
 replace-all = Replace All
 case-sensitive = Match Case
+match-case-label = Aa
 no-matches = No matches
 match-of-total = { $total ->
     [one] { $current } of { $total } match
@@ -120,11 +123,11 @@ unsaved-changes-many-body = { $others ->
 cancel = Cancel
 save = Save
 recover-title = Recover Unsaved Document?
-recover-body = Unsaved changes to "{ $name }" were found from a previous session.
+recover-body = Unsaved changes to “{ $name }” were found from a previous session.
 discard = Discard
 restore = Restore
-conflict-banner-modified = "{ $name }" changed on disk: autosave paused
-conflict-banner-deleted = "{ $name }" was deleted on disk: save to keep your changes
+conflict-banner-modified = “{ $name }” changed on disk: autosave paused
+conflict-banner-deleted = “{ $name }” was deleted on disk: save to keep your changes
 reload = Reload
 overwrite = Overwrite
 

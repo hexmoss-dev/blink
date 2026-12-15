@@ -363,6 +363,9 @@ struct Compiler<'a> {
     heading: Option<(u8, Option<String>)>,
     in_def_term: bool,
     inline: InlineState,
+    bold_depth: u16,
+    italic_depth: u16,
+    strikethrough_depth: u16,
     html_styles: Vec<HtmlStyle>,
     html_blocks: OpenHtml<HtmlBlock>,
     links: Vec<String>,
@@ -387,6 +390,9 @@ impl<'a> Compiler<'a> {
             heading: None,
             in_def_term: false,
             inline: InlineState::default(),
+            bold_depth: 0,
+            italic_depth: 0,
+            strikethrough_depth: 0,
             html_styles: Vec::new(),
             html_blocks: OpenHtml::default(),
             links: Vec::new(),
@@ -399,6 +405,33 @@ impl<'a> Compiler<'a> {
             next_rich_id: 1,
             next_details_id: 1,
         }
+    }
+
+    fn set_bold(&mut self, enter: bool) {
+        if enter {
+            self.bold_depth = self.bold_depth.saturating_add(1);
+        } else {
+            self.bold_depth = self.bold_depth.saturating_sub(1);
+        }
+        self.inline.bold = self.bold_depth > 0;
+    }
+
+    fn set_italic(&mut self, enter: bool) {
+        if enter {
+            self.italic_depth = self.italic_depth.saturating_add(1);
+        } else {
+            self.italic_depth = self.italic_depth.saturating_sub(1);
+        }
+        self.inline.italic = self.italic_depth > 0;
+    }
+
+    fn set_strikethrough(&mut self, enter: bool) {
+        if enter {
+            self.strikethrough_depth = self.strikethrough_depth.saturating_add(1);
+        } else {
+            self.strikethrough_depth = self.strikethrough_depth.saturating_sub(1);
+        }
+        self.inline.strikethrough = self.strikethrough_depth > 0;
     }
 
     fn alloc_rich_id(&mut self) -> usize {
@@ -701,12 +734,12 @@ impl<'a> Compiler<'a> {
             Tag::TableCell => {
                 self.runs.clear();
                 if self.table.as_ref().is_some_and(|t| t.in_head) {
-                    self.inline.bold = true;
+                    self.set_bold(true);
                 }
             }
-            Tag::Emphasis => self.inline.italic = true,
-            Tag::Strong => self.inline.bold = true,
-            Tag::Strikethrough => self.inline.strikethrough = true,
+            Tag::Emphasis => self.set_italic(true),
+            Tag::Strong => self.set_bold(true),
+            Tag::Strikethrough => self.set_strikethrough(true),
             Tag::Link { dest_url, .. } => self.links.push(dest_url.to_string()),
             Tag::Image {
                 link_type,
@@ -730,7 +763,7 @@ impl<'a> Compiler<'a> {
             Tag::DefinitionListTitle => {
                 self.flush_runs();
                 self.in_def_term = true;
-                self.inline.bold = true;
+                self.set_bold(true);
             }
             Tag::DefinitionListDefinition => {
                 self.flush_runs();
@@ -764,7 +797,7 @@ impl<'a> Compiler<'a> {
                 self.html_styles.clear();
                 let is_head = self.table.as_ref().is_some_and(|t| t.in_head);
                 if is_head {
-                    self.inline.bold = false;
+                    self.set_bold(false);
                 }
                 let runs = std::mem::take(&mut self.runs);
                 let rich_id = self.alloc_rich_id();
@@ -789,9 +822,9 @@ impl<'a> Compiler<'a> {
                     });
                 }
             }
-            TagEnd::Emphasis => self.inline.italic = false,
-            TagEnd::Strong => self.inline.bold = false,
-            TagEnd::Strikethrough => self.inline.strikethrough = false,
+            TagEnd::Emphasis => self.set_italic(false),
+            TagEnd::Strong => self.set_bold(false),
+            TagEnd::Strikethrough => self.set_strikethrough(false),
             TagEnd::Link => {
                 self.links.pop();
             }
@@ -810,7 +843,7 @@ impl<'a> Compiler<'a> {
             TagEnd::DefinitionListTitle => {
                 self.flush_runs();
                 self.in_def_term = false;
-                self.inline.bold = false;
+                self.set_bold(false);
             }
             TagEnd::HtmlBlock => {
                 self.flush_runs();
@@ -1091,6 +1124,7 @@ pub struct PreviewViewOpts<'a, M> {
     pub dark_mode: bool,
     pub font_size: f32,
     pub content_width: f32,
+    pub pane_width: f32,
     pub text_font: Option<&'a str>,
     pub monospace_font: Option<&'a str>,
     pub details_open: &'a HashMap<usize, bool>,
@@ -1555,6 +1589,26 @@ fn render_details<M: Clone + 'static>(
         .into()
 }
 
+fn preview_image_box(
+    raw_w: u32,
+    raw_h: u32,
+    width: Option<i32>,
+    content_width: f32,
+    pane_width: f32,
+) -> (f32, f32) {
+    let (shown_w, shown_h) =
+        markdown::shown_size((raw_w.cast_signed(), raw_h.cast_signed()), width);
+    let effective_pane = if pane_width > 0.0 {
+        content_width.min(pane_width)
+    } else {
+        content_width
+    };
+    let max_w = (effective_pane - 56.0).max(120.0);
+    let target_w = (shown_w.max(1) as f32).min(max_w);
+    let target_h = (target_w * (shown_h.max(1) as f32) / (shown_w.max(1) as f32)).max(1.0);
+    (target_w, target_h)
+}
+
 fn render_image<M: Clone + 'static>(
     path: &Path,
     alt: &str,
@@ -1569,11 +1623,8 @@ fn render_image<M: Clone + 'static>(
             .wrap()
             .into();
     };
-    let (shown_w, shown_h) =
-        markdown::shown_size((raw_w.cast_signed(), raw_h.cast_signed()), width);
-    let max_w = (opts.content_width - 56.0).max(120.0);
-    let target_w = (shown_w.max(1) as f32).min(max_w);
-    let target_h = (target_w * (shown_h.max(1) as f32) / (shown_w.max(1) as f32)).max(1.0);
+    let (target_w, target_h) =
+        preview_image_box(raw_w, raw_h, width, opts.content_width, opts.pane_width);
 
     let horizontal = match align {
         Some(HtmlAlign::Right) => Align::End,
@@ -1721,5 +1772,39 @@ Body[^1].
             r.segment(),
             RichSegment::Text { style, .. } if style.color.is_some()
         )));
+    }
+
+    #[test]
+    fn nested_strong_inside_table_header_keeps_trailing_header_text_bold() {
+        let doc = PreviewDoc::compile(
+            "| Head **strong** tail |\n|---|\n| cell |\n",
+            &sample_style(),
+        );
+        let Some(PreviewBlock::Table { rows, .. }) = doc.blocks.first() else {
+            panic!("expected table block");
+        };
+        let tail_bold = rows[0][0].runs.iter().any(|run| {
+            matches!(
+                run.segment(),
+                RichSegment::Text { text, style } if text.contains("tail") && style.bold
+            )
+        });
+        assert!(
+            tail_bold,
+            "closing nested **strong** inside a bold table header cell must keep trailing text bold"
+        );
+    }
+
+    #[test]
+    fn preview_image_box_respects_narrow_split_pane_width() {
+        let (w, h) = preview_image_box(1600, 800, None, 900.0, 460.0);
+        assert!((w - 404.0).abs() < 1e-3, "expected 460 - 56 = 404, got {w}");
+        assert!(
+            (h - 202.0).abs() < 1e-3,
+            "expected aspect height 202, got {h}"
+        );
+
+        let (narrow_w, _) = preview_image_box(1600, 800, None, 900.0, 360.0);
+        assert!((narrow_w - 304.0).abs() < 1e-3, "{narrow_w}");
     }
 }

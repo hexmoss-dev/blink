@@ -932,3 +932,91 @@ fn portal_error_close_others_notice_and_save_refreshes_folder_sidebar() {
 
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn focus_mode_keeps_conflict_banner_and_search_visible_and_escape_closes_search_first() {
+    let (mut driver, dir) = new_driver("focus-banner-search");
+    let path = dir.join("doc.md");
+    fs::write(&path, "# Hello\n\nSome text.\n").unwrap();
+
+    open_file(&mut driver, MAIN_WINDOW, path.clone(), false);
+    driver.send(Msg::ToggleFocusMode(MAIN_WINDOW));
+    assert!(driver.with(|app| app.main_window.focus_mode));
+
+    fs::write(&path, "# Externally changed\n").unwrap();
+    driver.send(Msg::PollFingerprints);
+    settle_io(&mut driver);
+    assert!(
+        driver.shows("Reload"),
+        "conflict banner must remain visible in Focus Mode: {:?}",
+        driver.texts()
+    );
+
+    driver.send(Msg::OpenFind(MAIN_WINDOW));
+    assert!(
+        driver.shows("Close Search"),
+        "explicitly opened search bar must remain visible in Focus Mode: {:?}",
+        driver.texts()
+    );
+
+    driver.shortcut("Escape");
+    assert!(
+        driver.with(
+            |app| app.main_window.focus_mode && !app.main_window.active().unwrap().search.open
+        ),
+        "first Escape in Focus Mode must close search before exiting Focus Mode"
+    );
+    driver.shortcut("Escape");
+    assert!(
+        driver.with(|app| !app.main_window.focus_mode),
+        "second Escape should exit Focus Mode"
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn preview_mode_hides_cursor_position_and_window_menu_content_width_persists() {
+    let (mut driver, dir) = new_driver("preview-status-width");
+    let path = dir.join("doc.md");
+    fs::write(&path, "# Preview\n").unwrap();
+
+    open_file(&mut driver, MAIN_WINDOW, path, false);
+    driver.send(Msg::SetViewMode(MAIN_WINDOW, ViewMode::Preview));
+    assert!(
+        !driver.shows("Ln 1, Col 1"),
+        "Preview-only mode must not display hidden editor cursor coordinates"
+    );
+
+    driver.send(Msg::SetContentWidth(MAIN_WINDOW, 800));
+    assert_eq!(
+        driver.with(|app| app.settings.content_width),
+        800,
+        "changing content width from window menu should keep settings in sync"
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn stale_toggle_task_version_does_not_mutate_edited_document() {
+    let (mut driver, dir) = new_driver("stale-toggle-task");
+    let path = dir.join("tasks.md");
+    fs::write(&path, "- [ ] First\n").unwrap();
+
+    open_file(&mut driver, MAIN_WINDOW, path, false);
+    let (tab_id, old_version) = driver.with(|app| {
+        let tab = app.main_window.active().unwrap();
+        let old = tab.handle.version();
+        tab.handle.insert("# Prefix\n\n");
+        (tab.id, old)
+    });
+    driver.send(Msg::ToggleTask(MAIN_WINDOW, tab_id, 2, old_version));
+    assert_eq!(
+        driver.with(|app| app.main_window.active().unwrap().text()),
+        "# Prefix\n\n- [ ] First\n",
+        "stale task checkbox click must be ignored after buffer version advances"
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}

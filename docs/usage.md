@@ -4,7 +4,7 @@
 
 Documents open as tabs of the active window: new documents, files from the Open dialog or Open Recent, and files passed to `blink` on the command line (including from a second invocation). The tab bar appears when a window holds more than one tab. A file that is already open is brought forward instead of opening a second copy, and opening a file replaces a single untouched untitled tab. When two tabs share the same filename, each tab shows its parent folder as a subtitle.
 
-Right-clicking a tab opens a menu to move it to a new window, close other tabs, or close the tab. Middle-clicking a tab closes it. Closing a modified tab or window prompts to cancel, discard changes, or save.
+Right-clicking a tab opens a menu to move it to a new window, close other tabs, or close the tab. Dragging a tab reorders it within the window, moves it onto another Blink window's tab bar, or detaches it into a new independent window when dragged outside the bar. Middle-clicking a tab closes it. Closing a modified tab or window prompts to cancel, discard changes, or save.
 
 When "Open Documents in Tabs" is turned off in Preferences, new and opened documents open in independent windows instead.
 
