@@ -91,6 +91,9 @@ pub struct TabDrag {
     pub shown: usize,
     pub at: (u64, usize),
     pub detached: Option<u64>,
+    /// Source window state saved if moving its sole tab temporarily closed it,
+    /// so canceling the drag (`DragPhase::Refused`) can restore the window.
+    closed_source: Option<(u64, ViewMode, i32)>,
 }
 
 /// One Blink document window (either the main window or a detached secondary window).
@@ -178,7 +181,14 @@ impl DocWindow {
 #[derive(Debug, Clone)]
 pub enum PendingClose {
     Tab { win: u64, tab_id: u64, name: String },
-    Window { win: u64, name: String },
+    Window { win: u64, names: Vec<String> },
+}
+
+/// Follow-up close action resumed once Save As completes for an untitled tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PendingAfterSave {
+    CloseTab { win: u64, tab_id: u64 },
+    CloseWindow { win: u64 },
 }
 
 impl PendingClose {
@@ -231,6 +241,7 @@ pub enum Msg {
     Save(u64),
     PromptSaveAs(u64),
     SaveAsChosen(u64, u64, PathBuf),
+    SaveAsCanceled(u64),
     ReloadFromDisk(u64),
     OverwriteDisk(u64),
     TriggerAutosave(u64),
@@ -238,6 +249,7 @@ pub enum Msg {
         tab_id: u64,
         path: PathBuf,
         saved_version: u64,
+        generation: u64,
         outcome: AutosaveResult,
     },
     TriggerBackup(u64),
@@ -305,6 +317,7 @@ pub enum Msg {
     // Crash recovery
     RestoreRecovery,
     DiscardRecovery,
+    DeferRecovery,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -335,6 +348,7 @@ pub struct BlinkApp {
     prefs_text_font_search: String,
     prefs_mono_font_search: String,
     pub pending_close: Option<PendingClose>,
+    pending_after_save: Option<(u64, PendingAfterSave)>,
     pub tab_drag: Option<TabDrag>,
     pub recovery_queue: Vec<BackupRecord>,
     autosave_timers: HashMap<u64, Timer>,
@@ -387,6 +401,7 @@ impl BlinkApp {
             prefs_text_font_search: String::new(),
             prefs_mono_font_search: String::new(),
             pending_close: None,
+            pending_after_save: None,
             tab_drag: None,
             recovery_queue,
             autosave_timers: HashMap::new(),
@@ -458,12 +473,17 @@ impl BlinkApp {
         None
     }
 
-    fn find_open_path(&self, path: &Path) -> Option<(u64, usize)> {
+    fn find_open_path_excluding(
+        &self,
+        path: &Path,
+        exclude_tab_id: Option<u64>,
+    ) -> Option<(u64, usize)> {
         let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let matches = |tab: &DocumentTab| {
-            tab.path
-                .as_deref()
-                .is_some_and(|p| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()) == target)
+            exclude_tab_id != Some(tab.id)
+                && tab.path.as_deref().is_some_and(|p| {
+                    fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()) == target
+                })
         };
         if self.main_window_open
             && let Some(idx) = self.main_window.tabs.iter().position(matches)
@@ -476,6 +496,10 @@ impl BlinkApp {
             }
         }
         None
+    }
+
+    fn find_open_path(&self, path: &Path) -> Option<(u64, usize)> {
+        self.find_open_path_excluding(path, None)
     }
 
     fn save_settings(&self) {
@@ -766,6 +790,7 @@ impl BlinkApp {
                     shown: win.active_tab,
                     at: (win_id, index),
                     detached: None,
+                    closed_source: None,
                 });
                 true
             }
@@ -775,6 +800,11 @@ impl BlinkApp {
                 let Some(drag) = self.tab_drag.take() else {
                     return false;
                 };
+                if let Some((src_id, view_mode, content_width)) = drag.closed_source
+                    && self.window(src_id).is_none()
+                {
+                    self.restore_closed_drag_window(src_id, view_mode, content_width);
+                }
                 if drag.at != drag.from {
                     self.move_tab_to(drag.at, drag.from);
                 }
@@ -788,6 +818,25 @@ impl BlinkApp {
         }
     }
 
+    fn restore_closed_drag_window(&mut self, win_id: u64, view_mode: ViewMode, content_width: i32) {
+        if win_id == MAIN_WINDOW {
+            self.main_window.tabs.clear();
+            self.main_window.view_mode = view_mode;
+            self.main_window.content_width = content_width;
+            self.main_window_open = true;
+        } else {
+            let mut restored = DocWindow::new(
+                win_id,
+                DocumentTab::new_untitled(0),
+                content_width,
+                self.settings.window_width as f32,
+            );
+            restored.tabs.clear();
+            restored.view_mode = view_mode;
+            self.extra_windows.push(restored);
+        }
+    }
+
     fn on_tab_over(&mut self, win_id: u64, before: usize) -> bool {
         let Some(mut drag) = self.tab_drag else {
             return false;
@@ -798,8 +847,10 @@ impl BlinkApp {
             before
         };
         if (win_id, to) != drag.at && self.move_tab_to(drag.at, (win_id, to)) {
+            let closed_source = self.tab_drag.and_then(|current| current.closed_source);
             drag.at = (win_id, to);
             drag.detached = drag.detached.filter(|&id| self.window(id).is_some());
+            drag.closed_source = closed_source;
             self.tab_drag = Some(drag);
             true
         } else {
@@ -860,11 +911,18 @@ impl BlinkApp {
         let tab = src.tabs.remove(from_at);
         let tab_id = tab.id;
         let emptied = src.tabs.is_empty() && src.folder.is_none();
+        let src_snapshot = emptied.then_some((from_win, src.view_mode, src.content_width));
         if src.active_tab > from_at || src.active_tab >= src.tabs.len() {
             src.active_tab = src.active_tab.saturating_sub(1);
         }
         src.refresh_subtitles();
         if emptied {
+            if let Some(drag) = self.tab_drag.as_mut()
+                && drag.from.0 == from_win
+                && drag.detached != Some(from_win)
+            {
+                drag.closed_source = src_snapshot;
+            }
             self.remove_empty_window(from_win, to_win);
         }
         let Some(dst) = self.window_mut(to_win) else {
@@ -926,14 +984,21 @@ impl BlinkApp {
     }
 
     fn request_close_window(&mut self, win_id: u64) {
-        let dirty_name = self.window(win_id).and_then(|win| {
-            win.tabs
-                .iter()
-                .find(|t| t.is_modified())
-                .map(DocumentTab::title)
-        });
-        if let Some(name) = dirty_name {
-            self.pending_close = Some(PendingClose::Window { win: win_id, name });
+        let dirty_names: Vec<String> = self
+            .window(win_id)
+            .map(|win| {
+                win.tabs
+                    .iter()
+                    .filter(|t| t.is_modified())
+                    .map(DocumentTab::title)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !dirty_names.is_empty() {
+            self.pending_close = Some(PendingClose::Window {
+                win: win_id,
+                names: dirty_names,
+            });
             return;
         }
         self.close_window_force(win_id);
@@ -986,7 +1051,26 @@ impl BlinkApp {
         }
     }
 
-    fn save_active(&mut self, win_id: u64) {
+    fn check_disk_conflict(&mut self, tab_id: u64, path: &Path) -> Option<DiskConflict> {
+        let (_, tab) = self.find_tab_mut(tab_id)?;
+        if let Some(conflict) = tab.disk_conflict {
+            return Some(conflict);
+        }
+        let expected = tab.fingerprint?;
+        match FileFingerprint::read_from_path(path) {
+            Ok(current) if current.conflicts_with(&expected) => {
+                tab.disk_conflict = Some(DiskConflict::ModifiedExternally);
+                Some(DiskConflict::ModifiedExternally)
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                tab.disk_conflict = Some(DiskConflict::DeletedOnDisk);
+                Some(DiskConflict::DeletedOnDisk)
+            }
+            _ => None,
+        }
+    }
+
+    fn save_active(&mut self, win_id: u64, force_overwrite: bool) {
         let info = self.window(win_id).and_then(|w| {
             let tab = w.active()?;
             Some((tab.id, tab.path.clone(), tab.text(), tab.title()))
@@ -998,6 +1082,9 @@ impl BlinkApp {
             self.prompt_save_as(win_id);
             return;
         };
+        if !force_overwrite && self.check_disk_conflict(tab_id, &path).is_some() {
+            return;
+        }
         self.write_tab_to_path(win_id, tab_id, &path, &text, &title);
     }
 
@@ -1024,10 +1111,12 @@ impl BlinkApp {
                     backup::delete_backup(&backups_dir, &new_backup_id);
                     tab.backup_id = new_backup_id;
                     tab.last_backup_hash = None;
+                    tab.save_generation = tab.save_generation.wrapping_add(1);
+                    tab.autosave_in_flight = None;
                     tab.set_path(Some(path.to_path_buf()));
                     tab.fingerprint = fp;
                     tab.disk_conflict = None;
-                    tab.handle.mark_saved();
+                    tab.mark_saved();
                     tab_win = Some(owner_win);
                 }
                 if let Some(owner_win) = tab_win
@@ -1104,8 +1193,9 @@ impl BlinkApp {
         }
         let sender = self.sender.clone();
         meridian_loop::Task::start(async move {
-            if let Ok(Some(path)) = files::save(saving).await {
-                sender.send(Msg::SaveAsChosen(win_id, tab_id, path));
+            match files::save(saving).await {
+                Ok(Some(path)) => sender.send(Msg::SaveAsChosen(win_id, tab_id, path)),
+                Ok(None) | Err(_) => sender.send(Msg::SaveAsCanceled(tab_id)),
             }
         })
         .detach();
@@ -1219,15 +1309,19 @@ impl BlinkApp {
     fn trigger_autosave(&mut self, tab_id: u64) {
         self.autosave_timers.remove(&tab_id);
         let payload = self.find_tab_mut(tab_id).and_then(|(_, tab)| {
-            if !tab.is_modified() || tab.disk_conflict.is_some() {
+            if !tab.is_modified() || tab.disk_conflict.is_some() || tab.autosave_in_flight.is_some()
+            {
                 return None;
             }
             let path = tab.path.clone()?;
             let fp = tab.fingerprint?;
             let saved_version = tab.handle.version();
-            Some((path, tab.text(), fp, saved_version))
+            tab.save_generation = tab.save_generation.wrapping_add(1);
+            let generation = tab.save_generation;
+            tab.autosave_in_flight = Some(generation);
+            Some((path, tab.text(), fp, saved_version, generation))
         });
-        let Some((path, text, fp, saved_version)) = payload else {
+        let Some((path, text, fp, saved_version, generation)) = payload else {
             return;
         };
         let path_for_msg = path.clone();
@@ -1248,6 +1342,7 @@ impl BlinkApp {
                     tab_id,
                     path: path_for_msg,
                     saved_version,
+                    generation,
                     outcome,
                 }
             })
@@ -1259,14 +1354,22 @@ impl BlinkApp {
         tab_id: u64,
         path: &Path,
         saved_version: u64,
+        generation: u64,
         outcome: AutosaveResult,
     ) {
         let Some((win_id, tab)) = self.find_tab_mut(tab_id) else {
             return;
         };
-        if tab.path.as_deref() != Some(path) {
+        if tab.path.as_deref() != Some(path) || generation < tab.save_generation {
             return;
         }
+        if tab
+            .autosave_in_flight
+            .is_some_and(|expected| expected != generation)
+        {
+            return;
+        }
+        tab.autosave_in_flight = None;
         let title = tab.title();
         let mut reschedule = false;
         match outcome {
@@ -1275,7 +1378,7 @@ impl BlinkApp {
                 tab.disk_conflict = None;
                 // Only clear modified state and backup if no edits landed while writing.
                 if tab.handle.version() == saved_version {
-                    tab.handle.mark_saved();
+                    tab.mark_saved();
                     let bid = tab.backup_id.clone();
                     tab.last_backup_hash = None;
                     backup::delete_backup(&self.backups_dir, &bid);
@@ -1320,29 +1423,32 @@ impl BlinkApp {
         }
     }
 
+    fn poll_tab_fingerprint(tab: &mut DocumentTab) -> bool {
+        let (Some(path), Some(expected)) = (tab.path.as_deref(), tab.fingerprint) else {
+            return false;
+        };
+        if tab.disk_conflict.is_some() {
+            return false;
+        }
+        match FileFingerprint::read_from_path(path) {
+            Ok(current) if current.conflicts_with(&expected) => {
+                tab.disk_conflict = Some(DiskConflict::ModifiedExternally);
+                true
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                tab.disk_conflict = Some(DiskConflict::DeletedOnDisk);
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn poll_fingerprints(&mut self) -> bool {
         let mut changed = false;
         let main = self.main_window_open.then_some(&mut self.main_window);
         for win in main.into_iter().chain(self.extra_windows.iter_mut()) {
-            let Some(tab) = win.active_mut() else {
-                continue;
-            };
-            let (Some(path), Some(expected)) = (tab.path.as_deref(), tab.fingerprint) else {
-                continue;
-            };
-            if tab.disk_conflict.is_some() {
-                continue;
-            }
-            match FileFingerprint::read_from_path(path) {
-                Ok(current) if current.conflicts_with(&expected) => {
-                    tab.disk_conflict = Some(DiskConflict::ModifiedExternally);
-                    changed = true;
-                }
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                    tab.disk_conflict = Some(DiskConflict::DeletedOnDisk);
-                    changed = true;
-                }
-                _ => {}
+            for tab in &mut win.tabs {
+                changed |= Self::poll_tab_fingerprint(tab);
             }
         }
         changed
@@ -1359,7 +1465,9 @@ impl BlinkApp {
         let title = tab.title();
         match fs::read_to_string(&path) {
             Ok(text) => {
-                tab.handle.load_text(&text);
+                tab.load_text(&text);
+                tab.save_generation = tab.save_generation.wrapping_add(1);
+                tab.autosave_in_flight = None;
                 tab.fingerprint = FileFingerprint::read_from_path(&path).ok();
                 tab.disk_conflict = None;
                 tab.preview_deferred = false;
@@ -1433,24 +1541,34 @@ impl BlinkApp {
             return;
         }
         let record = self.recovery_queue.remove(0);
-        if let Ok(content) = backup::read_content(&self.backups_dir, &record.backup_id) {
-            let tab_id = self.alloc_tab_id();
-            let tab = DocumentTab::from_recovery(tab_id, &record, &content);
-            if let Some(win_id) = self.target_window()
-                && let Some(win) = self.window_mut(win_id)
-            {
-                if win.tabs.len() == 1 && win.tabs[0].is_empty_untitled() {
-                    win.tabs[0] = tab;
-                    win.active_tab = 0;
-                } else {
-                    win.tabs.push(tab);
-                    win.active_tab = win.tabs.len() - 1;
+        match backup::read_content(&self.backups_dir, &record.backup_id) {
+            Ok(content) => {
+                let tab_id = self.alloc_tab_id();
+                let tab = DocumentTab::from_recovery(tab_id, &record, &content);
+                if let Some(win_id) = self.target_window()
+                    && let Some(win) = self.window_mut(win_id)
+                {
+                    if win.tabs.len() == 1 && win.tabs[0].is_empty_untitled() {
+                        win.tabs[0] = tab;
+                        win.active_tab = 0;
+                    } else {
+                        win.tabs.push(tab);
+                        win.active_tab = win.tabs.len() - 1;
+                    }
+                    win.refresh_subtitles();
                 }
-                win.refresh_subtitles();
+                self.schedule_background_persistence(tab_id);
             }
-            self.schedule_background_persistence(tab_id);
+            Err(err) => {
+                tracing::warn!("failed to read backup {}: {err}", record.backup_id);
+                if let Some(win_id) = self.target_window() {
+                    self.toast_win(
+                        win_id,
+                        crate::tr!("error-open-file", name = record.display_name),
+                    );
+                }
+            }
         }
-        backup::delete_backup(&self.backups_dir, &record.backup_id);
     }
 
     fn discard_next_recovery(&mut self) {
@@ -1459,6 +1577,12 @@ impl BlinkApp {
         }
         let record = self.recovery_queue.remove(0);
         backup::delete_backup(&self.backups_dir, &record.backup_id);
+    }
+
+    fn defer_next_recovery(&mut self) {
+        if !self.recovery_queue.is_empty() {
+            self.recovery_queue.remove(0);
+        }
     }
 
     fn handle_buffer_changed(&mut self, win_id: u64, tab_id: u64) {
@@ -1853,6 +1977,9 @@ impl BlinkApp {
                     && idx < win.tabs.len()
                 {
                     win.active_tab = idx;
+                    if let Some(tab) = win.active_mut() {
+                        Self::poll_tab_fingerprint(tab);
+                    }
                 }
             }
             Msg::StepTab(win_id, delta) => {
@@ -1862,6 +1989,9 @@ impl BlinkApp {
                     let len = win.tabs.len().cast_signed();
                     let next = (win.active_tab.cast_signed() + delta).rem_euclid(len) as usize;
                     win.active_tab = next;
+                    if let Some(tab) = win.active_mut() {
+                        Self::poll_tab_fingerprint(tab);
+                    }
                 }
             }
             Msg::CloseTab(win_id, idx) => self.close_tab_or_confirm(win_id, idx),
@@ -1956,6 +2086,10 @@ impl BlinkApp {
         let Some((path, text, title)) = info else {
             return false;
         };
+        if self.check_disk_conflict(tab_id, &path).is_some() {
+            self.activate_tab_by_id(win_id, tab_id);
+            return false;
+        }
         self.write_tab_to_path(win_id, tab_id, &path, &text, &title);
         self.find_tab_mut(tab_id)
             .is_some_and(|(_, tab)| !tab.is_modified())
@@ -1966,6 +2100,37 @@ impl BlinkApp {
             && let Some(idx) = win.tabs.iter().position(|t| t.id == tab_id)
         {
             win.active_tab = idx;
+        }
+    }
+
+    fn resume_close_window_save(&mut self, win: u64) {
+        let dirty_tabs: Vec<(u64, bool)> = self
+            .window(win)
+            .map(|w| {
+                w.tabs
+                    .iter()
+                    .filter(|t| t.is_modified())
+                    .map(|t| (t.id, t.path.is_some()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (tab_id, has_path) in dirty_tabs {
+            if has_path {
+                if !self.save_tab_by_id(win, tab_id) {
+                    return;
+                }
+            } else {
+                self.pending_after_save = Some((tab_id, PendingAfterSave::CloseWindow { win }));
+                self.activate_tab_by_id(win, tab_id);
+                self.prompt_save_as(win);
+                return;
+            }
+        }
+        let still_dirty = self
+            .window(win)
+            .is_some_and(|w| w.tabs.iter().any(DocumentTab::is_modified));
+        if !still_dirty {
+            self.close_window_force(win);
         }
     }
 
@@ -1981,39 +2146,50 @@ impl BlinkApp {
                             self.remove_tab_force(win, tab_id);
                         }
                     } else {
+                        self.pending_after_save =
+                            Some((tab_id, PendingAfterSave::CloseTab { win, tab_id }));
                         self.activate_tab_by_id(win, tab_id);
                         self.prompt_save_as(win);
                     }
                 }
-                PendingClose::Window { win, .. } => {
-                    let dirty_tabs: Vec<(u64, bool)> = self
-                        .window(win)
-                        .map(|w| {
-                            w.tabs
-                                .iter()
-                                .filter(|t| t.is_modified())
-                                .map(|t| (t.id, t.path.is_some()))
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    for (tab_id, has_path) in dirty_tabs {
-                        if has_path {
-                            if !self.save_tab_by_id(win, tab_id) {
-                                return;
-                            }
-                        } else {
-                            self.activate_tab_by_id(win, tab_id);
-                            self.prompt_save_as(win);
-                            return;
-                        }
-                    }
-                    let still_dirty = self
-                        .window(win)
-                        .is_some_and(|w| w.tabs.iter().any(DocumentTab::is_modified));
-                    if !still_dirty {
-                        self.close_window_force(win);
-                    }
-                }
+                PendingClose::Window { win, .. } => self.resume_close_window_save(win),
+            }
+        }
+    }
+
+    fn finish_save_as_chosen(&mut self, win_id: u64, tab_id: u64, path: &Path) {
+        if self.find_open_path_excluding(path, Some(tab_id)).is_some() {
+            if self
+                .pending_after_save
+                .is_some_and(|(pending_id, _)| pending_id == tab_id)
+            {
+                self.pending_after_save = None;
+            }
+            let name = path.file_name().map_or_else(
+                || path.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            self.toast_win(win_id, crate::tr!("error-save-already-open", name = name));
+            return;
+        }
+        let info = self
+            .find_tab_mut(tab_id)
+            .map(|(_, tab)| (tab.text(), tab.title()));
+        let Some((text, title)) = info else {
+            return;
+        };
+        self.write_tab_to_path(win_id, tab_id, path, &text, &title);
+        let saved = self
+            .find_tab_mut(tab_id)
+            .is_some_and(|(_, tab)| !tab.is_modified());
+        if saved
+            && let Some((pending_id, follow_up)) = self.pending_after_save
+            && pending_id == tab_id
+        {
+            self.pending_after_save = None;
+            match follow_up {
+                PendingAfterSave::CloseTab { win, tab_id } => self.remove_tab_force(win, tab_id),
+                PendingAfterSave::CloseWindow { win } => self.resume_close_window_save(win),
             }
         }
     }
@@ -2031,17 +2207,23 @@ impl BlinkApp {
             }
             Msg::OpenFilePath(win_id, path, new_win) => self.open_file(win_id, path, new_win),
             Msg::OpenFolderPath(win_id, path) => self.open_folder(win_id, path),
-            Msg::Save(win_id) | Msg::OverwriteDisk(win_id) => self.save_active(win_id),
+            Msg::Save(win_id) => self.save_active(win_id, false),
+            Msg::OverwriteDisk(win_id) => self.save_active(win_id, true),
             Msg::PromptSaveAs(win_id) => {
                 self.prompt_save_as(win_id);
                 return false;
             }
             Msg::SaveAsChosen(win_id, tab_id, path) => {
-                if let Some((_, tab)) = self.find_tab_mut(tab_id) {
-                    let text = tab.text();
-                    let title = tab.title();
-                    self.write_tab_to_path(win_id, tab_id, &path, &text, &title);
+                self.finish_save_as_chosen(win_id, tab_id, &path);
+            }
+            Msg::SaveAsCanceled(tab_id) => {
+                if self
+                    .pending_after_save
+                    .is_some_and(|(pending_id, _)| pending_id == tab_id)
+                {
+                    self.pending_after_save = None;
                 }
+                return false;
             }
             Msg::ReloadFromDisk(win_id) => self.reload_active_from_disk(win_id),
             Msg::TriggerAutosave(tab_id) => {
@@ -2052,8 +2234,9 @@ impl BlinkApp {
                 tab_id,
                 path,
                 saved_version,
+                generation,
                 outcome,
-            } => self.handle_autosave_finished(tab_id, &path, saved_version, outcome),
+            } => self.handle_autosave_finished(tab_id, &path, saved_version, generation, outcome),
             Msg::TriggerBackup(tab_id) => {
                 self.trigger_backup(tab_id);
                 return false;
@@ -2104,6 +2287,7 @@ impl BlinkApp {
             }
             Msg::RestoreRecovery => self.restore_next_recovery(),
             Msg::DiscardRecovery => self.discard_next_recovery(),
+            Msg::DeferRecovery => self.defer_next_recovery(),
             _ => return false,
         }
         true
@@ -2226,7 +2410,7 @@ impl App for BlinkApp {
         let has_backed_file = main
             .into_iter()
             .chain(self.extra_windows.iter())
-            .any(|win| win.active().is_some_and(|tab| tab.path.is_some()));
+            .any(|win| win.tabs.iter().any(|tab| tab.path.is_some()));
         if has_backed_file {
             vec![subscription::every(FINGERPRINT_POLL).map(|_| Msg::PollFingerprints)]
         } else {

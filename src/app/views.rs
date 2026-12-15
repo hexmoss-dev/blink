@@ -1242,14 +1242,23 @@ fn build_preferences_dialog(
 }
 
 fn build_unsaved_alert(pending: &PendingClose) -> View<Msg> {
-    let name = match pending {
-        PendingClose::Tab { name, .. } | PendingClose::Window { name, .. } => name.clone(),
+    let body = match pending {
+        PendingClose::Tab { name, .. } => crate::tr!("unsaved-changes-body", name = name.clone()),
+        PendingClose::Window { names, .. } if names.len() <= 1 => crate::tr!(
+            "unsaved-changes-body",
+            name = names.first().cloned().unwrap_or_default()
+        ),
+        PendingClose::Window { names, .. } => crate::tr!(
+            "unsaved-changes-many-body",
+            first = names[0].clone(),
+            others = names.len() - 1
+        ),
     };
     alert(crate::tr!("unsaved-changes-title"))
-        .body(crate::tr!("unsaved-changes-body", name = name))
+        .body(body)
         .answer(crate::tr!("cancel"), Answer::Plain, Msg::CancelClose)
         .answer(
-            crate::tr!("close-without-saving"),
+            crate::tr!("discard"),
             Answer::Destructive,
             Msg::ConfirmCloseDiscard,
         )
@@ -1265,14 +1274,15 @@ fn build_recovery_alert(record: &BackupRecord) -> View<Msg> {
             name = record.display_name.clone()
         ))
         .answer(
-            crate::tr!("discard"),
-            Answer::Destructive,
-            Msg::DiscardRecovery,
-        )
-        .answer(
             crate::tr!("restore"),
             Answer::Suggested,
             Msg::RestoreRecovery,
         )
+        .answer(
+            crate::tr!("discard"),
+            Answer::Destructive,
+            Msg::DiscardRecovery,
+        )
+        .escape(Msg::DeferRecovery)
         .into()
 }

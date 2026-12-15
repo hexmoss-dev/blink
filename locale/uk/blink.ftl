@@ -118,8 +118,12 @@ prefs-tab-width = Ширина табуляції
 
 unsaved-changes-title = Незбережені зміни
 unsaved-changes-body = «{ $name }» має незбережені зміни. Бажаєте закрити без збереження?
+unsaved-changes-many-body = { $others ->
+    [one] «{ $first }» та ще { $others } документ мають незбережені зміни. Бажаєте закрити без збереження?
+    [few] «{ $first }» та ще { $others } документи мають незбережені зміни. Бажаєте закрити без збереження?
+   *[other] «{ $first }» та ще { $others } документів мають незбережені зміни. Бажаєте закрити без збереження?
+}
 cancel = Скасувати
-close-without-saving = Закрити без збереження
 save = Зберегти
 recover-title = Відновити незбережений документ?
 recover-body = Знайдено незбережені зміни у «{ $name }» з попереднього сеансу.
@@ -136,6 +140,7 @@ html-files = Файли HTML
 pdf-files = Файли PDF
 error-open-file = Не вдалося відкрити «{ $name }»
 error-save-file = Не вдалося зберегти «{ $name }»
+error-save-already-open = «{ $name }» уже відкрито в іншій вкладці
 error-export = Не вдалося експортувати файл
 exported-file = Експортовано «{ $name }»
 saved-file = Збережено «{ $name }»

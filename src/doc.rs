@@ -147,6 +147,9 @@ pub struct DocumentTab {
     pub disk_conflict: Option<DiskConflict>,
     pub backup_id: String,
     pub last_backup_hash: Option<u64>,
+    recovered_dirty: bool,
+    pub save_generation: u64,
+    pub autosave_in_flight: Option<u64>,
     pub details_open: Rc<HashMap<usize, bool>>,
     pub details_rev: u64,
     pub search: SearchState,
@@ -224,6 +227,9 @@ impl DocumentTab {
             disk_conflict: None,
             backup_id,
             last_backup_hash: None,
+            recovered_dirty: false,
+            save_generation: 0,
+            autosave_in_flight: None,
             details_open: Rc::new(HashMap::new()),
             details_rev: 0,
             search: SearchState::default(),
@@ -260,17 +266,42 @@ impl DocumentTab {
     }
 
     pub fn from_recovery(id: u64, record: &BackupRecord, text: &str) -> Self {
-        let handle = CodeEditorHandle::new();
-        handle.insert(text);
+        let handle = CodeEditorHandle::from_str(text);
         let path = record.original_path.clone();
-        let fingerprint = path
-            .as_deref()
-            .and_then(|p| FileFingerprint::read_from_path(p).ok());
-        let backup_id = path.as_deref().map_or_else(
-            || backup::untitled_backup_id(backup::new_instance_id().wrapping_add(id)),
-            backup::backup_id_for_path,
-        );
-        Self::from_parts(id, handle, path, fingerprint, backup_id)
+        let (fingerprint, disk_conflict) = match path.as_deref() {
+            Some(p) => match FileFingerprint::read_from_path(p) {
+                Ok(disk_fp) => {
+                    let mtime_changed = record
+                        .original_mtime_secs
+                        .is_some_and(|orig| orig != backup::system_time_to_secs(disk_fp.mtime));
+                    let size_changed = record
+                        .original_size
+                        .is_some_and(|orig| orig != disk_fp.size);
+                    let conflict =
+                        (mtime_changed || size_changed).then_some(DiskConflict::ModifiedExternally);
+                    (Some(disk_fp), conflict)
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    (None, Some(DiskConflict::DeletedOnDisk))
+                }
+                Err(_) => (None, Some(DiskConflict::ModifiedExternally)),
+            },
+            None => (None, None),
+        };
+        let mut tab = Self::from_parts(id, handle, path, fingerprint, record.backup_id.clone());
+        tab.recovered_dirty = true;
+        tab.disk_conflict = disk_conflict;
+        tab
+    }
+
+    pub fn mark_saved(&mut self) {
+        self.recovered_dirty = false;
+        self.handle.mark_saved();
+    }
+
+    pub fn load_text(&mut self, text: &str) {
+        self.recovered_dirty = false;
+        self.handle.load_text(text);
     }
 
     pub fn set_path(&mut self, path: Option<PathBuf>) {
@@ -300,7 +331,7 @@ impl DocumentTab {
     }
 
     pub fn is_modified(&self) -> bool {
-        self.handle.is_modified()
+        self.recovered_dirty || self.handle.is_modified()
     }
 
     pub fn is_empty_untitled(&self) -> bool {
@@ -528,14 +559,20 @@ impl DocumentTab {
 
     /// Steps to the next or previous match; selects in source and returns preview `rich_id` to reveal.
     pub fn step_match(&mut self, forward: bool, mode: ViewMode) -> Option<usize> {
-        if !self.search.source_matches.is_empty() && mode.shows_source() {
-            let len = self.search.source_matches.len();
-            let next = step_index(self.search.source_active, len, forward);
+        let source_len = self.search.source_matches.len();
+        let preview_len = self.search.preview_search.total();
+        if source_len > 0 && mode.shows_source() {
+            let next = step_index(self.search.source_active, source_len, forward);
             self.search.source_active = Some(next);
             let m = self.search.source_matches[next];
             self.handle.set_selection(m.start, m.end);
+            if preview_len > 0 && mode.shows_preview() {
+                let mapped = (next * preview_len) / source_len;
+                self.search.preview_active = Some(mapped);
+                return self.search.preview_search.active_rich_id(Some(mapped));
+            }
+            return None;
         }
-        let preview_len = self.search.preview_search.total();
         if preview_len > 0 && mode.shows_preview() {
             let next = step_index(self.search.preview_active, preview_len, forward);
             self.search.preview_active = Some(next);
@@ -695,5 +732,44 @@ mod tests {
         let replaced = tab.replace_all();
         assert_eq!(replaced, 3);
         assert_eq!(tab.text(), "# baz\n\nbaz bar baz.\n");
+    }
+
+    #[test]
+    fn from_recovery_preserves_crlf_undo_and_detects_external_disk_edits() {
+        let dir = std::env::temp_dir().join(format!(
+            "blink-doc-recovery-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("notes.md");
+        std::fs::write(&path, "disk v1\r\nline 2\r\n").unwrap();
+        let orig_fp = FileFingerprint::read_from_path(&path).unwrap();
+        let record = BackupRecord {
+            version: BackupRecord::CURRENT_VERSION,
+            backup_id: backup::backup_id_for_path(&path),
+            original_path: Some(path.clone()),
+            original_mtime_secs: Some(backup::system_time_to_secs(orig_fp.mtime)),
+            original_size: Some(orig_fp.size),
+            backup_timestamp_secs: backup::now_secs(),
+            owner_pid: 999_999,
+            display_name: "notes.md".to_owned(),
+        };
+
+        // Simulate external edit while Blink was closed.
+        std::fs::write(&path, "newer external edit on disk\r\n").unwrap();
+
+        let tab = DocumentTab::from_recovery(1, &record, "recovered\r\nline 2\r\n");
+        assert_eq!(tab.text(), "recovered\r\nline 2\r\n");
+        assert!(tab.is_modified());
+        assert!(
+            !tab.handle.undo(),
+            "first Ctrl+Z on recovered document must not erase all recovered text"
+        );
+        assert_eq!(tab.disk_conflict, Some(DiskConflict::ModifiedExternally));
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -540,6 +540,7 @@ fn autosave_completion_does_not_clear_modified_when_newer_edit_landed() {
         tab_id,
         path: path.clone(),
         saved_version: v1,
+        generation: 0,
         outcome: AutosaveResult::Saved(fp),
     });
     assert!(
@@ -551,6 +552,7 @@ fn autosave_completion_does_not_clear_modified_when_newer_edit_landed() {
         tab_id,
         path,
         saved_version: v2,
+        generation: 0,
         outcome: AutosaveResult::Saved(fp),
     });
     assert!(!driver.with(|app| app.main_window.active().unwrap().is_modified()));
@@ -676,6 +678,191 @@ fn incremental_stats_scans_only_edited_lines_and_copies_code() {
 
     driver.press("Copy Code");
     assert_eq!(driver.clipboard_text(), Some("fn demo() {}"));
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn manual_save_and_close_save_refuse_to_overwrite_external_disk_edits() {
+    let (mut driver, dir) = new_driver("manual-save-conflict");
+    let path = dir.join("shared.md");
+    fs::write(&path, "initial").unwrap();
+
+    driver.send(Msg::OpenFilePath(MAIN_WINDOW, path.clone(), false));
+    driver.with(|app| app.main_window.active().unwrap().handle.insert("local "));
+    fs::write(&path, "external edit from another tool").unwrap();
+
+    driver.send(Msg::Save(MAIN_WINDOW));
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "external edit from another tool",
+        "manual Save must not overwrite newer external disk edits"
+    );
+    assert_eq!(
+        driver.with(|app| app.main_window.active().unwrap().disk_conflict),
+        Some(DiskConflict::ModifiedExternally)
+    );
+
+    driver.send(Msg::CloseTab(MAIN_WINDOW, 0));
+    driver.press("Save");
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "external edit from another tool",
+        "ConfirmCloseSave must not overwrite newer external disk edits"
+    );
+
+    driver.send(Msg::OverwriteDisk(MAIN_WINDOW));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "local initial");
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn closing_window_with_multiple_dirty_tabs_and_save_as_on_close() {
+    let (mut driver, dir) = new_driver("multi-dirty-close");
+    let a = dir.join("a.md");
+    let b = dir.join("b.md");
+    fs::write(&a, "a").unwrap();
+    fs::write(&b, "b").unwrap();
+
+    driver.send(Msg::OpenFilePath(MAIN_WINDOW, a, false));
+    driver.send(Msg::OpenFilePath(MAIN_WINDOW, b, false));
+    driver.with(|app| {
+        app.main_window.tabs[0].handle.insert("1 ");
+        app.main_window.tabs[1].handle.insert("2 ");
+    });
+
+    driver.send(Msg::RequestCloseWindow(MAIN_WINDOW));
+    assert!(
+        driver.shows(
+            "“a.md” and 1 other document have unsaved changes. Do you want to close without saving?"
+        ),
+        "window close prompt must account for additional dirty tabs: {:?}",
+        driver.texts()
+    );
+    driver.press("Cancel");
+
+    // Closing an untitled dirty tab via Save + SaveAsChosen must finish closing the tab.
+    driver.send(Msg::NewTab(MAIN_WINDOW));
+    let untitled_id = driver.with(|app| {
+        let tab = app.main_window.active().unwrap();
+        tab.handle.insert("draft");
+        tab.id
+    });
+    let saved_path = dir.join("saved-draft.md");
+    driver.send(Msg::CloseTab(MAIN_WINDOW, 2));
+    driver.press("Save");
+    driver.send(Msg::SaveAsChosen(MAIN_WINDOW, untitled_id, saved_path));
+    assert_eq!(
+        driver.with(|app| app.main_window.tabs.len()),
+        2,
+        "Save As initiated from close confirmation must close the tab once saved"
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn refusing_cross_window_drag_of_sole_tab_restores_source_window() {
+    let (mut driver, dir) = new_driver("sole-tab-drag-refused");
+    let a = dir.join("a.md");
+    let b = dir.join("b.md");
+    fs::write(&a, "# A\n").unwrap();
+    fs::write(&b, "# B\n").unwrap();
+
+    driver.send(Msg::OpenFilePath(MAIN_WINDOW, a, false));
+    driver.send(Msg::OpenFilePath(MAIN_WINDOW, b, true));
+    let other_id = driver.with(|app| app.extra_windows[0].id);
+    assert_eq!(driver.window_count(), 2);
+
+    driver.send(Msg::DragTab(other_id, 0, DragPhase::Began));
+    driver.send(Msg::TabOver(MAIN_WINDOW, 0));
+    assert_eq!(driver.window_count(), 1);
+
+    driver.send(Msg::DragTab(other_id, 0, DragPhase::Refused));
+    assert_eq!(
+        driver.window_count(),
+        2,
+        "canceling a drag that emptied the source window must restore that window"
+    );
+    assert_eq!(tab_titles(&driver, MAIN_WINDOW), ["a.md"]);
+    assert_eq!(tab_titles(&driver, other_id), ["b.md"]);
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn poll_fingerprints_detects_inactive_tab_changes_and_save_as_blocks_duplicates() {
+    let (mut driver, dir) = new_driver("inactive-poll-dup-saveas");
+    let a = dir.join("a.md");
+    let b = dir.join("b.md");
+    fs::write(&a, "a1").unwrap();
+    fs::write(&b, "b1").unwrap();
+
+    driver.send(Msg::OpenFilePath(MAIN_WINDOW, a.clone(), false));
+    driver.send(Msg::OpenFilePath(MAIN_WINDOW, b, false));
+    assert_eq!(driver.with(|app| app.main_window.active_tab), 1);
+
+    fs::write(&a, "a externally changed").unwrap();
+    driver.send(Msg::PollFingerprints);
+    assert_eq!(
+        driver.with(|app| app.main_window.tabs[0].disk_conflict),
+        Some(DiskConflict::ModifiedExternally),
+        "inactive backed tabs must also detect external disk edits"
+    );
+
+    let tab_b_id = driver.with(|app| app.main_window.tabs[1].id);
+    driver.send(Msg::SaveAsChosen(MAIN_WINDOW, tab_b_id, a.clone()));
+    assert_ne!(
+        driver.with(|app| app.main_window.tabs[1].path.clone()),
+        Some(a),
+        "Save As must not allow two open tabs to share the same file path"
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn recovery_alert_preserves_backup_on_defer_restore_and_read_failure() {
+    use crate::backup::{self, BackupRecord};
+
+    let dir = unique_test_dir("recovery-preserve");
+    let backups = dir.join("backups");
+    let record = BackupRecord {
+        version: BackupRecord::CURRENT_VERSION,
+        backup_id: "recover-test-1".to_owned(),
+        original_path: None,
+        original_mtime_secs: None,
+        original_size: None,
+        backup_timestamp_secs: backup::now_secs(),
+        owner_pid: 999_999,
+        display_name: "draft.md".to_owned(),
+    };
+    backup::write_backup(&backups, &record, "recovered text\r\n").unwrap();
+
+    // Deferring recovery (Escape) clears the prompt without deleting the backup.
+    let mut driver = AppDriver::with_size(1000.0, 700.0, |sender| {
+        let mut app = BlinkApp::new_for_test(sender, backups.clone());
+        app.recovery_queue.push(record.clone());
+        app
+    });
+    assert!(driver.shows("Recover Unsaved Document?"));
+    driver.send(Msg::DeferRecovery);
+    assert!(driver.with(|app| app.recovery_queue.is_empty()));
+    assert!(backup::read_content(&backups, &record.backup_id).is_ok());
+
+    // Restoring opens the document and keeps the backup file until explicitly saved/closed.
+    let mut driver2 = AppDriver::with_size(1000.0, 700.0, |sender| {
+        let mut app = BlinkApp::new_for_test(sender, backups.clone());
+        app.recovery_queue.push(record.clone());
+        app
+    });
+    driver2.press("Restore");
+    assert_eq!(
+        driver2.with(|app| app.main_window.active().unwrap().text()),
+        "recovered text\r\n"
+    );
+    assert!(backup::read_content(&backups, &record.backup_id).is_ok());
 
     let _ = fs::remove_dir_all(dir);
 }

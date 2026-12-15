@@ -112,9 +112,12 @@ prefs-shade-alternate-lines = Shade Alternate Lines
 prefs-tab-width = Tab Width
 
 unsaved-changes-title = Unsaved Changes
-unsaved-changes-body = "{ $name }" has unsaved changes. Do you want to close without saving?
+unsaved-changes-body = “{ $name }” has unsaved changes. Do you want to close without saving?
+unsaved-changes-many-body = { $others ->
+    [one] “{ $first }” and { $others } other document have unsaved changes. Do you want to close without saving?
+   *[other] “{ $first }” and { $others } other documents have unsaved changes. Do you want to close without saving?
+}
 cancel = Cancel
-close-without-saving = Close Without Saving
 save = Save
 recover-title = Recover Unsaved Document?
 recover-body = Unsaved changes to "{ $name }" were found from a previous session.
@@ -130,7 +133,8 @@ all-files = All Files
 html-files = HTML Files
 pdf-files = PDF Files
 error-open-file = Could not open "{ $name }"
-error-save-file = Could not save "{ $name }"
+error-save-file = Could not save “{ $name }”
+error-save-already-open = “{ $name }” is already open in another tab
 error-export = Could not export the file
 exported-file = Exported "{ $name }"
 saved-file = Saved "{ $name }"
