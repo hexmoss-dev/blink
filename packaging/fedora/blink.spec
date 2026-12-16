@@ -104,4 +104,4 @@ test -x %{buildroot}%{_bindir}/blink
 
 %changelog
 * Sun Dec 13 2026 sachesi <xsachesi@pm.me> - 0.8.1-1
-- Build Blink on meridian-toolkit 0.3.0 with Fluent catalogs under io.github.meridian_de.blink
+- Build Blink on meridian-toolkit with Fluent catalogs under io.github.meridian_de.blink

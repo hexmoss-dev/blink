@@ -1,5 +1,18 @@
 # Installing
 
+## Packages
+
+Fedora 44, 45, and Rawhide, from the Copr project
+[sachesi/meridian](https://copr.fedorainfracloud.org/coprs/sachesi/meridian/):
+
+```bash
+sudo dnf copr enable sachesi/meridian
+sudo dnf install blink
+```
+
+Vendored source archives and checksums are attached to each
+[release](https://github.com/meridian-de/blink/releases).
+
 ## Build dependencies
 
 Building Blink requires Rust 1.95 or newer, `just`, `gcc`, and development headers for `cairo`, `pangocairo`, `fontconfig`, `wayland-client`, and `xkbcommon`. On Fedora:
@@ -10,12 +23,16 @@ sudo dnf install rust cargo just gcc cairo-devel pango-devel fontconfig-devel wa
 
 `just check` also uses `desktop-file-validate` and `appstreamcli`.
 
+Running Blink requires a Wayland compositor and `vulkan-loader` (`libvulkan.so.1`).
+
 ## Build
 
 ```bash
 just build          # release
 just build-debug
 just check          # rustfmt, clippy, desktop file, and metainfo validation
+just test           # unit, catalog, and headless UI tests
+just deny           # advisory, license, and source checks
 just run notes.md   # debug build, uninstalled
 ```
 
@@ -27,6 +44,7 @@ English strings are compiled into the binary; additional Fluent translations loa
 sudo just install
 just prefix=$HOME/.local build install
 DESTDIR=/tmp/stage just install
+just set-default    # make Blink the default Markdown editor for the current user
 ```
 
 `install` copies what `just build` produced; it never builds. The default prefix is `/usr/local`. It installs the binary in `bin`, and the desktop entry, metainfo, icons, and Fluent catalogs under `share`, then refreshes the desktop and icon caches. With `DESTDIR` set, cache updates are skipped so the package manager's triggers handle them.
@@ -35,6 +53,7 @@ DESTDIR=/tmp/stage just install
 
 ```bash
 sudo just uninstall
+just prefix=$HOME/.local uninstall
 ```
 
 User settings remain in `~/.config/blink/settings.toml`, and crash-recovery backups, if any, remain in `~/.local/state/blink`.
