@@ -1036,6 +1036,7 @@ fn vertical_split_balances_editor_and_preview_heights() {
         BlinkApp::new_for_test(sender, backups)
     });
     open_file(&mut driver, MAIN_WINDOW, md_path, false);
+    driver.send(Msg::SetViewMode(MAIN_WINDOW, ViewMode::Split));
 
     let ((src_w, src_h), (prev_w, prev_h)) = crate::app::last_split_pane_sizes();
     let total_h = src_h + prev_h;
@@ -1068,6 +1069,7 @@ fn horizontal_split_balances_editor_and_preview_widths() {
         BlinkApp::new_for_test(sender, backups)
     });
     open_file(&mut driver, MAIN_WINDOW, md_path, false);
+    driver.send(Msg::SetViewMode(MAIN_WINDOW, ViewMode::Split));
 
     let ((src_w, src_h), (prev_w, prev_h)) = crate::app::last_split_pane_sizes();
     let total_w = src_w + prev_w;
@@ -1098,4 +1100,161 @@ fn default_window_size_fits_horizontal_split() {
         "default window height {} should comfortably fit document editing",
         defaults.window_height
     );
+}
+
+#[test]
+fn untitled_starts_in_split_and_opening_file_switches_empty_window_to_preview() {
+    let (mut driver, dir) = new_driver("default-view-mode-empty");
+    let cli_doc = dir.join("cli.md");
+    let dialog_doc = dir.join("dialog.md");
+    fs::write(&cli_doc, "# CLI\n").unwrap();
+    fs::write(&dialog_doc, "# Dialog\n").unwrap();
+
+    assert_eq!(
+        driver.with(|app| app.main_window.view_mode),
+        ViewMode::Split
+    );
+
+    driver.send(Msg::OpenTargets(vec![OpenTarget::Path(cli_doc)]));
+    settle_io(&mut driver);
+    assert_eq!(
+        driver.with(|app| app.main_window.view_mode),
+        ViewMode::Preview
+    );
+
+    driver.send(Msg::ToggleOpenInTabs);
+    driver.send(Msg::NewTab(MAIN_WINDOW));
+    let untitled_win = driver.with(|app| app.extra_windows[0].id);
+    assert_eq!(
+        driver.with(|app| app.extra_windows[0].view_mode),
+        ViewMode::Split
+    );
+
+    open_file(&mut driver, untitled_win, dialog_doc, false);
+    assert_eq!(
+        driver.with(|app| app.extra_windows[0].view_mode),
+        ViewMode::Preview
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn opening_file_in_new_window_defaults_to_preview() {
+    let (mut driver, dir) = new_driver("default-view-mode-new-win");
+    let a = dir.join("a.md");
+    let b = dir.join("b.md");
+    let c = dir.join("c.md");
+    fs::write(&a, "# A\n").unwrap();
+    fs::write(&b, "# B\n").unwrap();
+    fs::write(&c, "# C\n").unwrap();
+
+    open_file(&mut driver, MAIN_WINDOW, a, false);
+    driver.send(Msg::SetViewMode(MAIN_WINDOW, ViewMode::Source));
+
+    open_file(&mut driver, MAIN_WINDOW, b, true);
+    assert_eq!(
+        driver.with(|app| app.main_window.view_mode),
+        ViewMode::Source
+    );
+    assert_eq!(
+        driver.with(|app| app.extra_windows[0].view_mode),
+        ViewMode::Preview
+    );
+
+    driver.send(Msg::ToggleOpenInTabs);
+    open_file(&mut driver, MAIN_WINDOW, c, false);
+    assert_eq!(
+        driver.with(|app| app.extra_windows[1].view_mode),
+        ViewMode::Preview
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn opening_additional_tab_preserves_active_window_view_mode() {
+    let (mut driver, dir) = new_driver("default-view-mode-preserve");
+    let a = dir.join("a.md");
+    let b = dir.join("b.md");
+    let c = dir.join("c.md");
+    fs::write(&a, "# A\n").unwrap();
+    fs::write(&b, "# B\n").unwrap();
+    fs::write(&c, "# C\n").unwrap();
+
+    open_file(&mut driver, MAIN_WINDOW, a, false);
+    assert_eq!(
+        driver.with(|app| app.main_window.view_mode),
+        ViewMode::Preview
+    );
+
+    driver.send(Msg::SetViewMode(MAIN_WINDOW, ViewMode::Source));
+    open_file(&mut driver, MAIN_WINDOW, b, false);
+    assert_eq!(
+        driver.with(|app| app.main_window.view_mode),
+        ViewMode::Source
+    );
+
+    driver.send(Msg::SetViewMode(MAIN_WINDOW, ViewMode::Split));
+    open_file(&mut driver, MAIN_WINDOW, c, false);
+    assert_eq!(
+        driver.with(|app| app.main_window.view_mode),
+        ViewMode::Split
+    );
+
+    let (mut driver2, dir2) = new_driver("default-view-mode-dirty-untitled");
+    let d = dir2.join("d.md");
+    fs::write(&d, "# D\n").unwrap();
+    driver2.with(|app| app.main_window.active().unwrap().handle.insert("draft"));
+    open_file(&mut driver2, MAIN_WINDOW, d, false);
+    assert_eq!(driver2.with(|app| app.main_window.tabs.len()), 2);
+    assert_eq!(
+        driver2.with(|app| app.main_window.view_mode),
+        ViewMode::Split
+    );
+
+    let _ = fs::remove_dir_all(dir);
+    let _ = fs::remove_dir_all(dir2);
+}
+
+#[test]
+fn tab_detach_and_refused_drag_restore_preserve_view_mode() {
+    let (mut driver, dir) = new_driver("default-view-mode-detach");
+    for name in ["a.md", "b.md", "c.md"] {
+        let path = dir.join(name);
+        fs::write(&path, format!("# {name}\n")).unwrap();
+        open_file(&mut driver, MAIN_WINDOW, path, false);
+    }
+    driver.send(Msg::SetViewMode(MAIN_WINDOW, ViewMode::Source));
+
+    driver.send(Msg::MoveTabToNewWindow(MAIN_WINDOW, 2));
+    assert_eq!(
+        driver.with(|app| app.extra_windows[0].view_mode),
+        ViewMode::Source
+    );
+
+    driver.send(Msg::DragTab(MAIN_WINDOW, 1, DragPhase::Began));
+    driver.send(Msg::DetachTab);
+    driver.send(Msg::DragTab(MAIN_WINDOW, 1, DragPhase::Ended));
+    let detached_id = driver.with(|app| app.extra_windows[1].id);
+    assert_eq!(
+        driver.with(|app| app.extra_windows[1].view_mode),
+        ViewMode::Source
+    );
+
+    driver.send(Msg::SetViewMode(detached_id, ViewMode::Split));
+    driver.send(Msg::DragTab(detached_id, 0, DragPhase::Began));
+    driver.send(Msg::TabOver(MAIN_WINDOW, 0));
+    driver.send(Msg::DragTab(detached_id, 0, DragPhase::Refused));
+    assert_eq!(
+        driver.with(|app| app
+            .extra_windows
+            .iter()
+            .find(|w| w.id == detached_id)
+            .unwrap()
+            .view_mode),
+        ViewMode::Split
+    );
+
+    let _ = fs::remove_dir_all(dir);
 }
