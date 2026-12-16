@@ -7,7 +7,6 @@ authors = ["sachesi <xsachesi@pm.me>"]
 description = "Markdown editor with a live preview for the Meridian desktop"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/meridian-de/blink"
-homepage = "https://github.com/meridian-de/blink"
 readme = "README.md"
 
 [[bin]]
@@ -21,10 +20,10 @@ base64ct = { version = "1.8", features = ["alloc"] }
 cairo-rs = { version = "0.22", features = ["pdf", "v1_16"] }
 emojis = "0.9"
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
-meridian-desktop = { path = "../meridian/crates/meridian-desktop", version = "0.3.0" }
-meridian-i18n = { path = "../meridian/crates/meridian-i18n", version = "0.3.0" }
-meridian-loop = { path = "../meridian/crates/meridian-loop", version = "0.3.0" }
-meridian-toolkit = { path = "../meridian/crates/meridian-toolkit", version = "0.3.0" }
+meridian-desktop = "0.4.0"
+meridian-i18n = "0.4.0"
+meridian-loop = "0.4.0"
+meridian-toolkit = "0.4.0"
 pango = { version = "0.22", features = ["v1_44"] }
 pangocairo = "0.22"
 percent-encoding = "2.3"
@@ -42,7 +41,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
 fluent-syntax = "0.12"
-meridian-toolkit = { path = "../meridian/crates/meridian-toolkit", version = "0.3.0", features = ["testing"] }
+meridian-toolkit = { version = "0.4.0", features = ["testing"] }
 
 [lints.rust]
 unsafe_code = "forbid"
