@@ -4,7 +4,7 @@
 mod views;
 
 #[cfg(test)]
-pub(crate) use views::preview_render_count;
+pub(crate) use views::{last_split_pane_sizes, preview_render_count};
 
 use std::{
     cell::Cell,
@@ -228,6 +228,8 @@ pub enum Msg {
     WindowChanged(u64, WindowGeometry),
     PagePlaced(u64, f32),
     PreviewPlaced(u64, f32),
+    #[cfg(test)]
+    Noop,
     RequestCloseWindow(u64),
     ConfirmCloseDiscard,
     ConfirmCloseSave,
@@ -2432,6 +2434,8 @@ impl BlinkApp {
                     });
                 return Dispatch::Handled(changed);
             }
+            #[cfg(test)]
+            Msg::Noop => return Dispatch::Handled(false),
             Msg::RequestCloseWindow(win_id) => self.request_close_window(win_id),
             Msg::ConfirmCloseDiscard => self.confirm_close_discard(),
             Msg::ConfirmCloseSave => self.confirm_close_save(),
