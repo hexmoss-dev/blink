@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   check:
-    name: Check and test${{ matrix.fedora != '44' && format(' on Fedora {0}', matrix.fedora) || '' }}
+    name: Check${{ matrix.fedora != '44' && format(' on Fedora {0}', matrix.fedora) || '' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -30,23 +30,47 @@ jobs:
     container: registry.fedoraproject.org/fedora:${{ matrix.fedora }}
     steps:
       - name: Install the build dependencies
-        run: |
-          dnf install -y --setopt=install_weak_deps=False \
-            git-core rust cargo rustfmt clippy just gcc \
-            cairo-devel pango-devel fontconfig-devel wayland-devel libxkbcommon-devel \
-            desktop-file-utils appstream \
-            rpm-build rpmlint cargo-rpm-macros dnf-plugins-core
+        run: >
+          dnf install -y --setopt=install_weak_deps=False
+          git-core rust cargo rustfmt clippy just gcc
+          cairo-devel pango-devel fontconfig-devel wayland-devel libxkbcommon-devel
+          desktop-file-utils appstream
+          rpm-build rpmlint cargo-rpm-macros
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        # zizmor: ignore[cache-poisoning] check-only job; release runs isolated without cache
+        with:
+          key: check-fedora-${{ matrix.fedora }}
+          cache-on-failure: true
       - name: Lint
         run: just check
-      - name: Test
-        run: just test
       - name: Validate Fedora spec
         run: |
           rpmspec -P packaging/fedora/blink.spec > /dev/null
           rpmlint packaging/fedora/blink.spec
+
+  test:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    container: registry.fedoraproject.org/fedora:44
+    steps:
+      - name: Install the build dependencies
+        run: >
+          dnf install -y --setopt=install_weak_deps=False
+          git-core rust cargo just gcc
+          cairo-devel pango-devel fontconfig-devel wayland-devel libxkbcommon-devel
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        # zizmor: ignore[cache-poisoning] test-only job; release runs isolated without cache
+        with:
+          key: test-fedora-44
+          cache-on-failure: true
+      - name: Test
+        run: just test
 
   deny:
     name: Dependencies
@@ -59,8 +83,20 @@ jobs:
 
   release:
     name: Release
-    needs: [check, deny]
+    needs: [check, test, deny]
     if: startsWith(github.ref, 'refs/tags/v')
-    uses: ./.github/workflows/release.yml
+    uses: $/.github/workflows/release.yml
     permissions:
       contents: write
+
+  copr:
+    name: Copr
+    # After the release, whose files the build downloads.
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: $/.github/workflows/copr.yml
+    permissions:
+      contents: read
+    # A called workflow sees no secrets, its environment's included, unless the
+    # caller passes them on.
+    secrets: inherit # zizmor: ignore[secrets-inherit] runs only after a release
