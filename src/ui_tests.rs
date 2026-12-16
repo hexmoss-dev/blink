@@ -1258,3 +1258,71 @@ fn tab_detach_and_refused_drag_restore_preserve_view_mode() {
 
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn closing_last_preview_tab_resets_fresh_untitled_to_split() {
+    let (mut driver, dir) = new_driver("close-last-preview-resets-split");
+    let a = dir.join("a.md");
+    fs::write(&a, "# A\n").unwrap();
+
+    open_file(&mut driver, MAIN_WINDOW, a, false);
+    assert_eq!(
+        driver.with(|app| app.main_window.view_mode),
+        ViewMode::Preview
+    );
+
+    driver.send(Msg::CloseTab(MAIN_WINDOW, 0));
+    assert_eq!(driver.with(|app| app.main_window.tabs.len()), 1);
+    assert!(driver.with(|app| app.main_window.tabs[0].is_empty_untitled()));
+    assert_eq!(
+        driver.with(|app| app.main_window.view_mode),
+        ViewMode::Split
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn opening_file_in_emptied_folder_window_switches_to_preview_and_reuses_window() {
+    let (mut driver, dir) = new_driver("emptied-folder-window-open");
+    let folder = dir.join("notes");
+    fs::create_dir_all(&folder).unwrap();
+    let a = folder.join("a.md");
+    let b = folder.join("b.md");
+    fs::write(&a, "# A\n").unwrap();
+    fs::write(&b, "# B\n").unwrap();
+
+    open_folder(&mut driver, MAIN_WINDOW, folder);
+    open_file(&mut driver, MAIN_WINDOW, a.clone(), false);
+    driver.send(Msg::SetViewMode(MAIN_WINDOW, ViewMode::Source));
+    driver.send(Msg::CloseTab(MAIN_WINDOW, 0));
+    assert!(driver.with(|app| app.main_window.tabs.is_empty()));
+
+    open_file(&mut driver, MAIN_WINDOW, b, false);
+    assert_eq!(driver.window_count(), 1);
+    assert_eq!(driver.with(|app| app.main_window.tabs.len()), 1);
+    assert_eq!(
+        driver.with(|app| app.main_window.view_mode),
+        ViewMode::Preview
+    );
+
+    driver.send(Msg::SetViewMode(MAIN_WINDOW, ViewMode::Source));
+    driver.send(Msg::CloseTab(MAIN_WINDOW, 0));
+    assert!(driver.with(|app| app.main_window.tabs.is_empty()));
+
+    driver.send(Msg::ToggleOpenInTabs);
+    assert!(!driver.with(|app| app.settings.open_in_tabs));
+    open_file(&mut driver, MAIN_WINDOW, a, false);
+    assert_eq!(driver.window_count(), 1);
+    assert_eq!(driver.with(|app| app.main_window.tabs.len()), 1);
+    assert_eq!(
+        driver.with(|app| app.main_window.active().unwrap().title()),
+        "a.md"
+    );
+    assert_eq!(
+        driver.with(|app| app.main_window.view_mode),
+        ViewMode::Preview
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}

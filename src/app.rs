@@ -796,8 +796,9 @@ impl BlinkApp {
             return;
         }
         if let Some(win) = self.window_mut(win_id) {
-            if win.tabs.len() == 1 && win.tabs[0].is_empty_untitled() {
-                win.tabs[0] = tab;
+            if Self::has_empty_tab_slot(win) {
+                win.tabs.clear();
+                win.tabs.push(tab);
                 win.active_tab = 0;
                 win.view_mode = ViewMode::Preview;
             } else {
@@ -828,12 +829,16 @@ impl BlinkApp {
         }
     }
 
+    fn has_empty_tab_slot(win: &DocWindow) -> bool {
+        win.tabs.is_empty() || (win.tabs.len() == 1 && win.tabs[0].is_empty_untitled())
+    }
+
     fn place_tab_separately(&mut self, win_id: u64, tab: DocumentTab) {
-        let replace_existing = self
-            .window(win_id)
-            .is_some_and(|w| w.tabs.len() == 1 && w.tabs[0].is_empty_untitled());
-        if replace_existing && let Some(win) = self.window_mut(win_id) {
-            win.tabs[0] = tab;
+        if let Some(win) = self.window_mut(win_id)
+            && Self::has_empty_tab_slot(win)
+        {
+            win.tabs.clear();
+            win.tabs.push(tab);
             win.active_tab = 0;
             win.view_mode = ViewMode::Preview;
             win.refresh_subtitles();
@@ -941,6 +946,7 @@ impl BlinkApp {
                 if let Some(win) = self.window_mut(win_id) {
                     win.tabs.push(DocumentTab::new_untitled(fresh_id));
                     win.active_tab = 0;
+                    win.view_mode = ViewMode::Split;
                     win.refresh_subtitles();
                 }
             }
