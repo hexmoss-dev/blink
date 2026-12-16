@@ -10,11 +10,13 @@ When "Open Documents in Tabs" is turned off in Preferences, new and opened docum
 
 ## Folders
 
-"Open Folder…" (`Ctrl+Shift+O`) or passing a directory to `blink` scans the folder recursively for Markdown files and lists them in a collapsible sidebar (`F9`). Hidden files and folders, `node_modules`, `target`, and symlinked directories are skipped. The sidebar supports live filename filtering and a context menu on each file to open in a new window, copy its path, or show it in the file manager.
+"Open Folder…" (`Ctrl+Shift+O`) or passing a directory to `blink` scans the folder recursively for Markdown files and lists them in a collapsible sidebar. Hidden files and folders, `node_modules`, `target`, and symlinked directories are skipped. The sidebar supports live filename filtering and a context menu on each file to open in a new window, copy its path, or show it in the file manager.
 
 ## Views
 
-The toolbar switches between **Edit** (`Ctrl+1`), **Preview** (`Ctrl+2`), and **Split** (`Ctrl+3`) modes. Content width can be set to 700, 800, 900, or 1000 px from the window menu or Preferences.
+Existing files open in Preview mode by default, both when replacing an empty untitled tab and when opening in a separate window. New untitled documents start in Split mode. Opening additional tabs into a window that already holds documents, or detaching a tab into a new window, preserves that window's current view mode.
+
+The toolbar switches between Edit (`Ctrl+1`), Preview (`Ctrl+2`), and Split (`Ctrl+3`) modes. Content width can be set to 700, 800, 900, or 1000 px from the window menu or Preferences.
 
 Focus mode (`F11`) hides chrome and enters fullscreen; press `F11` or `Escape` to leave.
 
@@ -37,3 +39,31 @@ Changes to a saved file autosave safely after a short pause without overwriting 
 ## Settings
 
 Preferences (`Ctrl+,`) stores appearance (System, Light, or Dark), content width, proportional and monospace font pickers, tab vs. window behavior, word wrap, line numbers, current-line highlight, alternate-line shading, and tab width in `~/.config/blink/settings.toml`.
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+N` | New document |
+| `Ctrl+O` | Open file |
+| `Ctrl+Shift+O` | Open folder |
+| `Ctrl+S` | Save |
+| `Ctrl+Shift+S` | Save As |
+| `Ctrl+W` | Close tab |
+| `Ctrl+B` | Bold |
+| `Ctrl+I` | Italic |
+| `Ctrl+K` | Insert link |
+| `Ctrl+F` | Find |
+| `Ctrl+H` | Find and Replace |
+| `Ctrl+G` / `Ctrl+Shift+G` | Next / previous match |
+| `Ctrl+1` | Edit mode |
+| `Ctrl+2` | Preview mode |
+| `Ctrl+3` | Split mode |
+| `Ctrl+Tab` / `Ctrl+Page Down` | Next tab |
+| `Ctrl+Shift+Tab` / `Ctrl+Page Up` | Previous tab |
+| `Ctrl++` or `Ctrl+=` | Zoom in |
+| `Ctrl+-` | Zoom out |
+| `Ctrl+0` | Reset zoom |
+| `F11` | Toggle focus mode |
+| `Escape` | Close search bar or exit focus mode |
+| `Ctrl+,` | Preferences |

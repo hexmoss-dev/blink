@@ -7,6 +7,7 @@ Before submitting a change:
 - `just check`, `just test`, and `just deny` pass.
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/).
 - Every user-visible string goes through `tr!` backed by `locale/en-US/blink.ftl` and `locale/uk/blink.ftl`, verified by `tests/catalog.rs`.
+- Documentation in `docs/` stays in sync with behavior changes.
 
 ## Source layout
 
@@ -26,6 +27,7 @@ src/backup.rs       crash-recovery backups and per-process lockfiles
 src/conflict.rs     atomic file writes and external modification fingerprints
 src/config.rs       TOML settings persistence and defaults
 src/i18n.rs         Fluent catalog loading and tr! macro
+src/ui_tests.rs     headless UI integration tests
 tests/catalog.rs    Fluent catalog key, variable, and plural verification
 ```
 
