@@ -14,7 +14,7 @@ sudo dnf copr enable sachesi/meridian
 sudo dnf install blink
 ```
 
-Release packages and vendored source archives are attached to each
+Vendored source archives and checksums are attached to each
 [release](https://github.com/meridian-de/blink/releases).
 
 ## Building and installing
