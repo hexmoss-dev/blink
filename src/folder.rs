@@ -288,7 +288,7 @@ mod tests {
         fs::create_dir_all(root.join("empty/deeper")).unwrap();
 
         let listing = scan(&root, MAX_FILES);
-        assert!(listing.entries.is_empty());
+        assert_eq!(listing.entries, Vec::new());
         assert_eq!(listing.folders.len(), 4);
         fs::remove_dir_all(&root).unwrap();
     }
@@ -336,7 +336,7 @@ mod tests {
             outline(&filter(&listing.entries, "guide")),
             ["guides/", "  intro.md"]
         );
-        assert!(filter(&listing.entries, "missing").is_empty());
+        assert_eq!(filter(&listing.entries, "missing"), Vec::new());
         assert_eq!(filter(&listing.entries, ""), listing.entries);
         fs::remove_dir_all(&root).unwrap();
     }

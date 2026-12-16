@@ -1820,9 +1820,8 @@ impl<'a> Typesetter<'a> {
         quote: Quote,
     ) -> Result<(), cairo::Error> {
         let available = COLUMN_WIDTH - indent - quote.right();
-        let within_byte_limit = std::fs::metadata(path)
-            .ok()
-            .is_some_and(|meta| meta.len() <= MAX_PDF_IMAGE_BYTES);
+        let within_byte_limit =
+            std::fs::metadata(path).is_ok_and(|meta| meta.len() <= MAX_PDF_IMAGE_BYTES);
         if !within_byte_limit {
             return self.image_alt(alt, indent, quote);
         }
@@ -1950,7 +1949,12 @@ fn rgba_to_cairo_surface(
     for y in 0..(height as usize) {
         let src_row = &rgba[y * row_bytes..(y + 1) * row_bytes];
         let dst_row = &mut premul[y * (stride as usize)..y * (stride as usize) + row_bytes];
-        for (src, dst) in src_row.chunks_exact(4).zip(dst_row.chunks_exact_mut(4)) {
+        for (src, dst) in src_row
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(dst_row.as_chunks_mut::<4>().0.iter_mut())
+        {
             let a = u32::from(src[3]);
             let r = (u32::from(src[0]) * a + 127) / 255;
             let g = (u32::from(src[1]) * a + 127) / 255;

@@ -327,8 +327,8 @@ impl HighlighterCache {
 
     fn first_dirty_line(&self, buffer: &CodeBuffer, limit: usize) -> usize {
         let shared = self.line_versions.len().min(limit);
-        for idx in 0..shared {
-            if buffer.line_version(idx).unwrap_or(0) != self.line_versions[idx] {
+        for (idx, &version) in self.line_versions.iter().enumerate().take(shared) {
+            if buffer.line_version(idx).unwrap_or(0) != version {
                 return idx;
             }
         }
@@ -994,8 +994,8 @@ mod tests {
         assert_eq!(lang_candidates("python extra-flag"), vec!["python", "py"]);
         assert_eq!(lang_candidates("bash"), vec!["bash", "sh"]);
         assert_eq!(lang_candidates("c++"), vec!["c++", "cpp"]);
-        assert!(lang_candidates("").is_empty());
-        assert!(lang_candidates("   ").is_empty());
+        assert_eq!(lang_candidates(""), Vec::<String>::new());
+        assert_eq!(lang_candidates("   "), Vec::<String>::new());
     }
 
     #[test]
@@ -1004,9 +1004,9 @@ mod tests {
         let buffer = CodeBuffer::from_str("# Heading\n\n**bold** and `code`\n");
         hl.prepare(&buffer, 0..3, false);
         let heading = hl.highlight_line(0, "# Heading", false);
-        assert!(!heading.is_empty());
+        assert_ne!(heading, Vec::new());
         let body = hl.highlight_line(2, "**bold** and `code`", false);
-        assert!(!body.is_empty());
+        assert_ne!(body, Vec::new());
         assert!(
             body.iter()
                 .all(|span| span.range.end <= "**bold** and `code`".len())
@@ -1018,8 +1018,8 @@ mod tests {
         let code = "fn main() {\n    let x = 42;\n}";
         let light = highlight_code_runs(code, "rust", false);
         let dark = highlight_code_runs(code, "rust", true);
-        assert!(!light.is_empty());
-        assert!(!dark.is_empty());
+        assert_ne!(light, Vec::new());
+        assert_ne!(dark, Vec::new());
         assert_ne!(light[0].style.color, dark[0].style.color);
     }
 
@@ -1028,8 +1028,8 @@ mod tests {
         let doc = "Intro\n\n```rust\nfn a() {}\n```\n\n```json\n{\"k\": 1}\n```\n";
         let runs = code_highlights_for_document(doc, false);
         assert_eq!(runs.len(), 2);
-        assert!(!runs[0].is_empty());
-        assert!(!runs[1].is_empty());
+        assert_ne!(runs[0], Vec::new());
+        assert_ne!(runs[1], Vec::new());
     }
 
     #[test]
