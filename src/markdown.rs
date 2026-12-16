@@ -1244,8 +1244,8 @@ mod tests {
                 "https://en.wikipedia.org/wiki/Foo_(bar)".into()
             )]
         );
-        assert!(links("xhttps://example.com").is_empty());
-        assert!(links("https:// and www.").is_empty());
+        assert_eq!(links("xhttps://example.com"), Vec::new());
+        assert_eq!(links("https:// and www."), Vec::new());
     }
 
     #[test]
@@ -1258,8 +1258,8 @@ mod tests {
         assert_eq!((source.as_str(), alt.as_str()), ("logo.png", "A & B"));
         assert_eq!(*width, Some(200));
         assert_eq!(html_images("<img src=a width='50%'>")[0].3, None);
-        assert!(html_images("<imgx src=a>").is_empty());
-        assert!(html_images("<img src=a").is_empty());
+        assert_eq!(html_images("<imgx src=a>"), Vec::new());
+        assert_eq!(html_images("<img src=a"), Vec::new());
     }
 
     #[test]
@@ -1378,10 +1378,13 @@ mod tests {
     fn open_html_ends_elements_in_their_container() {
         let mut open = OpenHtml::default();
         open.open('a');
-        assert!(open.follow(&Event::Start(Tag::Item)).is_empty());
+        assert_eq!(open.follow(&Event::Start(Tag::Item)), Vec::<char>::new());
         open.open('b');
         open.open('c');
-        assert!(open.close(true, |element| *element == 'a').is_empty());
+        assert_eq!(
+            open.close(true, |element| *element == 'a'),
+            Vec::<char>::new()
+        );
         assert_eq!(open.close(false, |element| *element != 'a'), ['c', 'b']);
         open.open('d');
         assert_eq!(open.follow(&Event::End(TagEnd::Item)), ['d']);

@@ -421,7 +421,7 @@ mod tests {
 
         delete_backup(&dir, &record.backup_id);
         assert!(read_content(&dir, &record.backup_id).is_err());
-        assert!(list_records(&dir).unwrap().is_empty());
+        assert_eq!(list_records(&dir).unwrap(), Vec::new());
 
         let _ = fs::remove_dir_all(dir);
     }
@@ -466,7 +466,7 @@ mod tests {
     fn list_records_missing_dir_is_empty() {
         let dir = std::env::temp_dir().join(format!("blink-backup-missing-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        assert!(list_records(&dir).unwrap().is_empty());
+        assert_eq!(list_records(&dir).unwrap(), Vec::new());
     }
 
     #[test]
