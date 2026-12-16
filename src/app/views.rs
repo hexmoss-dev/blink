@@ -707,6 +707,11 @@ fn build_split_panes(win: &WindowSnapshot, tab: &ActiveTabSnapshot, dark_mode: b
         .radius(12.0)
         .border(1.0, paint::ACCENT.opacity(0.35))
         .clip();
+    #[cfg(test)]
+    let source = source.on_placed(|placed| {
+        LAST_SOURCE_PLACED.with(|c| c.set((placed.width, placed.height)));
+        Msg::Noop
+    });
     let preview = build_preview_pane(win, tab, dark_mode).radius(12.0).clip();
     let split_margin = Insets {
         top: 4.0,
@@ -714,31 +719,38 @@ fn build_split_panes(win: &WindowSnapshot, tab: &ActiveTabSnapshot, dark_mode: b
         bottom: 8.0,
         left: 8.0,
     };
-    if win.page_width < NARROW_SPLIT_WIDTH {
+    let (panes, divider): (View<Msg>, View<Msg>) = if win.page_width < NARROW_SPLIT_WIDTH {
+        let panes = col![source, preview]
+            .spacing(9.0)
+            .homogeneous()
+            .align(Align::Fill, Align::Fill)
+            .expand()
+            .into();
         let divider = empty()
             .min_size(0.0, 1.0)
             .background(Paint::Foreground(style::LINE))
-            .expand_width()
+            .align(Align::Fill, Align::Center)
             .hidden_from_access();
-        col![source, divider, preview]
-            .spacing(4.0)
-            .align(Align::Fill, Align::Fill)
-            .margin(split_margin)
-            .expand()
-            .into()
+        (panes, divider)
     } else {
+        let panes = row![source, preview]
+            .spacing(9.0)
+            .homogeneous()
+            .align(Align::Fill, Align::Fill)
+            .expand()
+            .into();
         let divider = empty()
             .min_size(1.0, 0.0)
             .background(Paint::Foreground(style::LINE))
-            .align(Align::Start, Align::Fill)
+            .align(Align::Center, Align::Fill)
             .hidden_from_access();
-        row![source, divider, preview]
-            .spacing(4.0)
-            .align(Align::Fill, Align::Fill)
-            .margin(split_margin)
-            .expand()
-            .into()
-    }
+        (panes, divider)
+    };
+    overlay![panes, divider]
+        .align(Align::Fill, Align::Fill)
+        .margin(split_margin)
+        .expand()
+        .into()
 }
 
 fn build_source_pane(win: &WindowSnapshot, tab: &ActiveTabSnapshot) -> View<Msg> {
@@ -807,11 +819,21 @@ impl PartialEq for PreviewMemo {
 #[cfg(test)]
 thread_local! {
     static PREVIEW_RENDERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static LAST_SOURCE_PLACED: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 0.0)) };
+    static LAST_PREVIEW_PLACED: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 0.0)) };
 }
 
 #[cfg(test)]
 pub(crate) fn preview_render_count() -> usize {
     PREVIEW_RENDERS.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+pub(crate) fn last_split_pane_sizes() -> ((f32, f32), (f32, f32)) {
+    (
+        LAST_SOURCE_PLACED.with(std::cell::Cell::get),
+        LAST_PREVIEW_PLACED.with(std::cell::Cell::get),
+    )
 }
 
 fn render_memoized_preview(data: &PreviewMemo) -> View<Msg> {
@@ -870,7 +892,11 @@ fn build_preview_pane(win: &WindowSnapshot, tab: &ActiveTabSnapshot, dark_mode: 
     };
     scroll(Axis::Down, rendered)
         .expand()
-        .on_placed(move |placed| Msg::PreviewPlaced(win_id, placed.width))
+        .on_placed(move |placed| {
+            #[cfg(test)]
+            LAST_PREVIEW_PLACED.with(|c| c.set((placed.width, placed.height)));
+            Msg::PreviewPlaced(win_id, placed.width)
+        })
         .key(("preview-scroll", tab_id))
         .into()
 }

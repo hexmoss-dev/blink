@@ -1020,3 +1020,82 @@ fn stale_toggle_task_version_does_not_mutate_edited_document() {
 
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn vertical_split_balances_editor_and_preview_heights() {
+    let dir = unique_test_dir("vertical-split-balance");
+    let backups = dir.join("backups");
+    let md_path = dir.join("doc.md");
+    fs::write(
+        &md_path,
+        "# Heading\n\nSome **bold** text and `code`.\n\n```rust\nfn main() {}\n```\n",
+    )
+    .unwrap();
+
+    let mut driver = AppDriver::with_size(580.0, 520.0, |sender| {
+        BlinkApp::new_for_test(sender, backups)
+    });
+    open_file(&mut driver, MAIN_WINDOW, md_path, false);
+
+    let ((src_w, src_h), (prev_w, prev_h)) = crate::app::last_split_pane_sizes();
+    let total_h = src_h + prev_h;
+    assert!(
+        total_h > 300.0,
+        "expected usable split height, got source={src_w}x{src_h}, preview={prev_w}x{prev_h}"
+    );
+    assert!(
+        src_h >= 150.0 && prev_h >= 150.0,
+        "vertical split must not starve either pane: source={src_w}x{src_h}, preview={prev_w}x{prev_h}"
+    );
+    let src_ratio = src_h / total_h;
+    let prev_ratio = prev_h / total_h;
+    assert!(
+        (0.45..=0.55).contains(&src_ratio) && (0.45..=0.55).contains(&prev_ratio),
+        "vertical split heights must be balanced (~50/50): source={src_h} ({src_ratio:.2}), preview={prev_h} ({prev_ratio:.2})"
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn horizontal_split_balances_editor_and_preview_widths() {
+    let dir = unique_test_dir("horizontal-split-balance");
+    let backups = dir.join("backups");
+    let md_path = dir.join("short.md");
+    fs::write(&md_path, "# Hi\n").unwrap();
+
+    let mut driver = AppDriver::with_size(960.0, 720.0, |sender| {
+        BlinkApp::new_for_test(sender, backups)
+    });
+    open_file(&mut driver, MAIN_WINDOW, md_path, false);
+
+    let ((src_w, src_h), (prev_w, prev_h)) = crate::app::last_split_pane_sizes();
+    let total_w = src_w + prev_w;
+    assert!(
+        total_w > 700.0,
+        "expected usable split width, got source={src_w}x{src_h}, preview={prev_w}x{prev_h}"
+    );
+    let src_ratio = src_w / total_w;
+    let prev_ratio = prev_w / total_w;
+    assert!(
+        (0.45..=0.55).contains(&src_ratio) && (0.45..=0.55).contains(&prev_ratio),
+        "horizontal split widths must be balanced (~50/50): source={src_w} ({src_ratio:.2}), preview={prev_w} ({prev_ratio:.2})"
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn default_window_size_fits_horizontal_split() {
+    let defaults = crate::config::Settings::default();
+    assert!(
+        defaults.window_width >= 960,
+        "default window width {} should comfortably fit horizontal split",
+        defaults.window_width
+    );
+    assert!(
+        defaults.window_height >= 680,
+        "default window height {} should comfortably fit document editing",
+        defaults.window_height
+    );
+}
