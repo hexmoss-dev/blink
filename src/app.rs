@@ -127,12 +127,18 @@ pub struct DocWindow {
 }
 
 impl DocWindow {
-    fn new(id: u64, initial_tab: DocumentTab, content_width: i32, width: f32) -> Self {
+    fn new(
+        id: u64,
+        initial_tab: DocumentTab,
+        view_mode: ViewMode,
+        content_width: i32,
+        width: f32,
+    ) -> Self {
         Self {
             id,
             tabs: vec![initial_tab],
             active_tab: 0,
-            view_mode: ViewMode::Split,
+            view_mode,
             folder: None,
             sidebar_open: false,
             focus_mode: false,
@@ -449,6 +455,7 @@ impl BlinkApp {
         let main_window = DocWindow::new(
             MAIN_WINDOW,
             first_tab,
+            ViewMode::Split,
             settings.content_width,
             initial_width,
         );
@@ -792,6 +799,7 @@ impl BlinkApp {
             if win.tabs.len() == 1 && win.tabs[0].is_empty_untitled() {
                 win.tabs[0] = tab;
                 win.active_tab = 0;
+                win.view_mode = ViewMode::Preview;
             } else {
                 win.tabs.push(tab);
                 win.active_tab = win.tabs.len() - 1;
@@ -827,6 +835,7 @@ impl BlinkApp {
         if replace_existing && let Some(win) = self.window_mut(win_id) {
             win.tabs[0] = tab;
             win.active_tab = 0;
+            win.view_mode = ViewMode::Preview;
             win.refresh_subtitles();
             return;
         }
@@ -834,6 +843,7 @@ impl BlinkApp {
         let new_win = DocWindow::new(
             new_win_id,
             tab,
+            ViewMode::Preview,
             self.settings.content_width,
             self.settings.window_width as f32,
         );
@@ -849,6 +859,7 @@ impl BlinkApp {
             self.extra_windows.push(DocWindow::new(
                 new_win_id,
                 tab,
+                ViewMode::Split,
                 self.settings.content_width,
                 self.settings.window_width as f32,
             ));
@@ -980,13 +991,13 @@ impl BlinkApp {
         });
         if let Some((tab, view_mode, content_width)) = moved {
             let new_id = self.alloc_window_id();
-            let mut new_win = DocWindow::new(
+            let new_win = DocWindow::new(
                 new_id,
                 tab,
+                view_mode,
                 content_width,
                 self.settings.window_width as f32,
             );
-            new_win.view_mode = view_mode;
             self.extra_windows.push(new_win);
             self.active_window = new_id;
         }
@@ -1041,11 +1052,11 @@ impl BlinkApp {
             let mut restored = DocWindow::new(
                 win_id,
                 DocumentTab::new_untitled(0),
+                view_mode,
                 content_width,
                 self.settings.window_width as f32,
             );
             restored.tabs.clear();
-            restored.view_mode = view_mode;
             self.extra_windows.push(restored);
         }
     }
@@ -1091,13 +1102,13 @@ impl BlinkApp {
             return false;
         };
         let new_id = self.alloc_window_id();
-        let mut new_win = DocWindow::new(
+        let new_win = DocWindow::new(
             new_id,
             tab,
+            view_mode,
             content_width,
             self.settings.window_width as f32,
         );
-        new_win.view_mode = view_mode;
         self.extra_windows.push(new_win);
         self.active_window = new_id;
         self.tab_drag = Some(TabDrag {
