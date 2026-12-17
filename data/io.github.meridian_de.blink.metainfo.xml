@@ -81,6 +81,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.9.2" date="2026-12-17">
+      <description>
+        <p>Local SVG, SVGZ, AVIF, HEIC, HEIF, JPEG XL, and extensionless or mismatched-extension images render in the live preview with their intrinsic aspect ratio and orientation, and embed in PDF and standalone HTML exports.</p>
+        <p xml:lang="ru">Локальные изображения в форматах SVG, SVGZ, AVIF, HEIC, HEIF, JPEG XL, а также файлы без расширения или с несоответствующим расширением отображаются в живом предпросмотре с исходными пропорциями и ориентацией и встраиваются при экспорте в PDF и самостоятельный файл HTML.</p>
+        <p xml:lang="uk">Локальні зображення у форматах SVG, SVGZ, AVIF, HEIC, HEIF, JPEG XL, а також файли без розширення або з невідповідним розширенням відображаються у живому перегляді з початковими пропорціями та орієнтацією і вбудовуються під час експорту в PDF та окремий файл HTML.</p>
+      </description>
+    </release>
     <release version="0.9.1" date="2026-12-17">
       <description>
         <p>Single-pane Source and Preview views fill the configured content width in wide windows and stretch to the available width in narrow windows, keeping the editor from collapsing to a narrow column and short previews from shrinking to heading width.</p>
