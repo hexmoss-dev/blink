@@ -4,7 +4,7 @@
 mod views;
 
 #[cfg(test)]
-pub(crate) use views::{last_split_pane_sizes, preview_render_count};
+pub(crate) use views::{last_content_column_widths, last_split_pane_sizes, preview_render_count};
 
 use std::{
     cell::Cell,

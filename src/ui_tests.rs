@@ -1088,6 +1088,64 @@ fn horizontal_split_balances_editor_and_preview_widths() {
 }
 
 #[test]
+fn source_and_preview_panes_fill_content_width() {
+    let dir = unique_test_dir("content-width-fill");
+    let backups = dir.join("backups");
+    let md_path = dir.join("short.md");
+    fs::write(&md_path, "# Hi\n").unwrap();
+
+    let mut driver = AppDriver::with_size(1100.0, 720.0, |sender| {
+        BlinkApp::new_for_test(sender, backups.clone())
+    });
+    open_file(&mut driver, MAIN_WINDOW, md_path.clone(), false);
+
+    let (_, preview_w) = crate::app::last_content_column_widths();
+    assert!(
+        (preview_w - 900.0).abs() <= 2.0,
+        "preview column must fill content_width=900, got {preview_w}"
+    );
+
+    driver.send(Msg::SetViewMode(MAIN_WINDOW, ViewMode::Source));
+    let (editor_w, _) = crate::app::last_content_column_widths();
+    assert!(
+        (editor_w - 900.0).abs() <= 2.0,
+        "source editor must fill content_width=900, got {editor_w}"
+    );
+
+    driver.send(Msg::SetContentWidth(MAIN_WINDOW, 1000));
+    let (editor_w, _) = crate::app::last_content_column_widths();
+    assert!(
+        (editor_w - 1000.0).abs() <= 2.0,
+        "source editor must widen to content_width=1000, got {editor_w}"
+    );
+
+    driver.send(Msg::SetContentWidth(MAIN_WINDOW, 700));
+    let (editor_w, _) = crate::app::last_content_column_widths();
+    assert!(
+        (editor_w - 700.0).abs() <= 2.0,
+        "source editor must narrow to content_width=700, got {editor_w}"
+    );
+
+    let mut narrow = AppDriver::with_size(640.0, 600.0, |sender| {
+        BlinkApp::new_for_test(sender, backups)
+    });
+    open_file(&mut narrow, MAIN_WINDOW, md_path, false);
+    let (_, narrow_preview_w) = crate::app::last_content_column_widths();
+    assert!(
+        (narrow_preview_w - 584.0).abs() <= 2.0,
+        "preview column must fill narrow viewport minus margins, got {narrow_preview_w}"
+    );
+    narrow.send(Msg::SetViewMode(MAIN_WINDOW, ViewMode::Source));
+    let (narrow_editor_w, _) = crate::app::last_content_column_widths();
+    assert!(
+        (narrow_editor_w - 640.0).abs() <= 2.0,
+        "source editor must fill narrow viewport width, got {narrow_editor_w}"
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
 fn default_window_size_fits_horizontal_split() {
     let defaults = crate::config::Settings::default();
     assert!(

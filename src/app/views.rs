@@ -769,11 +769,17 @@ fn build_source_pane(win: &WindowSnapshot, tab: &ActiveTabSnapshot) -> View<Msg>
         .on_change(move |_| Msg::BufferChanged(win_id, tab_id))
         .on_cursor(move |_| Msg::CursorMoved(tab_id))
         .key(("editor", tab_id));
+    #[cfg(test)]
+    let editor = editor.on_placed(|placed| {
+        LAST_EDITOR_PLACED.with(|c| c.set(placed.width));
+        Msg::Noop
+    });
 
     if win.view_mode == ViewMode::Source {
-        col![editor.expand()]
-            .max_width(win.content_width as f32)
-            .align(Align::Center, Align::Fill)
+        let width = win.content_width as f32;
+        editor
+            .clamp(width, width)
+            .align(Align::Fill, Align::Fill)
             .expand()
             .into()
     } else {
@@ -821,6 +827,8 @@ thread_local! {
     static PREVIEW_RENDERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static LAST_SOURCE_PLACED: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 0.0)) };
     static LAST_PREVIEW_PLACED: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 0.0)) };
+    static LAST_EDITOR_PLACED: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+    static LAST_PREVIEW_COLUMN_PLACED: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
 }
 
 #[cfg(test)]
@@ -833,6 +841,14 @@ pub(crate) fn last_split_pane_sizes() -> ((f32, f32), (f32, f32)) {
     (
         LAST_SOURCE_PLACED.with(std::cell::Cell::get),
         LAST_PREVIEW_PLACED.with(std::cell::Cell::get),
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn last_content_column_widths() -> (f32, f32) {
+    (
+        LAST_EDITOR_PLACED.with(std::cell::Cell::get),
+        LAST_PREVIEW_COLUMN_PLACED.with(std::cell::Cell::get),
     )
 }
 
@@ -862,7 +878,13 @@ fn render_memoized_preview(data: &PreviewMemo) -> View<Msg> {
         }),
         on_copy_code: Rc::new(move |rich_id| Msg::CopyCode(win_id, tab_id, rich_id)),
     };
-    render_preview(&data.doc, &opts)
+    let view = render_preview(&data.doc, &opts);
+    #[cfg(test)]
+    let view = view.on_placed(|placed| {
+        LAST_PREVIEW_COLUMN_PLACED.with(|c| c.set(placed.width));
+        Msg::Noop
+    });
+    view
 }
 
 fn build_preview_pane(win: &WindowSnapshot, tab: &ActiveTabSnapshot, dark_mode: bool) -> View<Msg> {
