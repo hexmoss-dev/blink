@@ -32,6 +32,6 @@ Building requires Rust 1.95 or newer, `just`, `gcc`, and development packages fo
 - [Using Blink](docs/usage.md), with keyboard shortcuts and settings
 - [Contributing](CONTRIBUTING.md) and [reporting a vulnerability](SECURITY.md)
 
-The interface is available in English and Ukrainian.
+The interface is available in English, Russian, and Ukrainian.
 
 GPL-3.0-or-later.

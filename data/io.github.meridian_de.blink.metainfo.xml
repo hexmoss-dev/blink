@@ -4,22 +4,30 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <name>Blink</name>
+  <name xml:lang="ru">Blink</name>
   <name xml:lang="uk">Blink</name>
   <summary>Edit Markdown with a live preview</summary>
+  <summary xml:lang="ru">Редактируйте Markdown с живым предпросмотром</summary>
   <summary xml:lang="uk">Редагуйте Markdown із живим переглядом</summary>
   <description>
     <p>Blink is the Markdown editor of the Meridian desktop. It shows a document as source, as rendered text, or both side by side, and keeps unsaved work safe: changes save as you type, back up for recovery after a crash, and never overwrite a change another program made to the file.</p>
+    <p xml:lang="ru">Blink — редактор Markdown рабочего стола Meridian. Он показывает документ как исходный текст, как отформатированный текст или оба рядом и бережёт несохранённую работу: изменения сохраняются по мере набора, резервируются для восстановления после сбоя и никогда не перезаписывают правки другой программы.</p>
     <p xml:lang="uk">Blink — редактор Markdown робочого столу Meridian. Він показує документ як початковий текст, як відтворений текст або обидва поруч і береже незбережену роботу: зміни зберігаються під час набору, резервуються для відновлення після збою і ніколи не перезаписують зміни іншої програми.</p>
     <ul>
       <li>Rendered preview with tables, interactive task lists, footnotes, alerts, collapsible details, typeset math, local images, and syntax-colored code blocks</li>
+      <li xml:lang="ru">Живой предпросмотр с таблицами, списками задач, сносками, уведомлениями, сворачиваемыми подробностями, вёрсткой математики, локальными изображениями и подсветкой блоков кода</li>
       <li xml:lang="uk">Живий перегляд із таблицями, списками завдань, виносками, сповіщеннями, згортаними подробицями, версткою математики, локальними зображеннями та підсвіченими блоками коду</li>
       <li>Multi-document tab bar with unsaved indicators, middle-click close, and moving tabs to separate windows</li>
+      <li xml:lang="ru">Вкладки документов с отметкой несохранённых изменений, закрытием средней кнопкой и переносом вкладок в отдельные окна</li>
       <li xml:lang="uk">Вкладки документів із позначкою незбережених змін, закриттям середньою кнопкою та перенесенням вкладок в окремі вікна</li>
       <li>Collapsible folder sidebar listing Markdown files recursively with live filename search</li>
+      <li xml:lang="ru">Сворачиваемая боковая панель папки с рекурсивным списком файлов Markdown и поиском по названию</li>
       <li xml:lang="uk">Згортана бічна панель теки з рекурсивним переліком файлів Markdown і пошуком за назвою</li>
       <li>Find and replace in the source, and find with match highlights in the rendered preview</li>
+      <li xml:lang="ru">Поиск и замена в исходном тексте и поиск с подсветкой совпадений в предпросмотре</li>
       <li xml:lang="uk">Пошук і заміна в початковому тексті та пошук із підсвічуванням збігів у перегляді</li>
       <li>Distraction-free fullscreen focus mode and export to standalone HTML or PDF</li>
+      <li xml:lang="ru">Полноэкранный режим фокусировки и экспорт в самостоятельный файл HTML или в PDF</li>
       <li xml:lang="uk">Повноекранний режим фокусування та експорт в окремий файл HTML або PDF</li>
     </ul>
   </description>
@@ -32,6 +40,7 @@
   <url type="vcs-browser">https://github.com/meridian-de/blink</url>
   <developer id="io.github.meridian_de">
     <name>sachesi</name>
+    <name xml:lang="ru">sachesi</name>
     <name xml:lang="uk">sachesi</name>
   </developer>
   <branding>
