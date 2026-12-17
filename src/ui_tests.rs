@@ -1384,3 +1384,31 @@ fn opening_file_in_emptied_folder_window_switches_to_preview_and_reuses_window()
 
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn preview_renders_local_svg_as_picture_instead_of_alt_text() {
+    let (mut driver, dir) = new_driver("preview-local-svg");
+    fs::write(
+        dir.join("diagram.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\"><rect width=\"200\" height=\"100\" fill=\"#2266cc\"/></svg>",
+    )
+    .expect("write svg");
+    let md_path = dir.join("doc.md");
+    fs::write(&md_path, "# Images\n\n![Fallback Alt](diagram.svg)\n").expect("write md");
+
+    open_file(&mut driver, MAIN_WINDOW, md_path, false);
+    driver.send(Msg::SetViewMode(MAIN_WINDOW, ViewMode::Preview));
+
+    assert!(driver.shows("Images"));
+    assert!(
+        driver.shows("Fallback Alt"),
+        "expected picture accessible name to be exposed"
+    );
+    assert!(
+        !driver.texts().iter().any(|text| text == "Fallback Alt"),
+        "local SVG fell back to alt-text label instead of rendering a picture: {:?}",
+        driver.texts()
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}

@@ -945,6 +945,8 @@ struct Typesetter<'a> {
     quote_boxes: RefCell<Vec<QuoteBox>>,
     /// The outermost level of blockquote that ends with the block being set.
     quote_ending: usize,
+    #[cfg(test)]
+    loader_override: Option<PathBuf>,
 }
 
 impl<'a> Typesetter<'a> {
@@ -971,6 +973,8 @@ impl<'a> Typesetter<'a> {
             headings: HashSet::new(),
             quote_boxes: RefCell::new(Vec::new()),
             quote_ending: 0,
+            #[cfg(test)]
+            loader_override: None,
         })
     }
 
@@ -1825,12 +1829,7 @@ impl<'a> Typesetter<'a> {
         if !within_byte_limit {
             return self.image_alt(alt, indent, quote);
         }
-        let Ok(reader) =
-            image::ImageReader::open(path).and_then(image::ImageReader::with_guessed_format)
-        else {
-            return self.image_alt(alt, indent, quote);
-        };
-        let Ok((raw_w, raw_h)) = reader.into_dimensions() else {
+        let Some((raw_w, raw_h)) = crate::picture::dimensions(path) else {
             return self.image_alt(alt, indent, quote);
         };
         if u64::from(raw_w).saturating_mul(u64::from(raw_h)) > MAX_PDF_IMAGE_PIXELS {
@@ -1853,24 +1852,29 @@ impl<'a> Typesetter<'a> {
             height = page_height;
             width = height * px_width / px_height;
         }
-        let decode_width = (width * DECODED_PIXELS_PER_POINT).ceil();
-        let Ok(decoded) = image::ImageReader::open(path)
-            .and_then(image::ImageReader::with_guessed_format)
-            .map_err(|_| ())
-            .and_then(|r| r.decode().map_err(|_| ()))
-        else {
+        let decode_longest = (width.max(height) * DECODED_PIXELS_PER_POINT)
+            .ceil()
+            .clamp(1.0, 4096.0) as u32;
+        #[cfg(test)]
+        let loader_override = self.loader_override.as_deref();
+        #[cfg(not(test))]
+        let loader_override = None;
+        let Some(decoded) = crate::picture::decode_for_pdf(
+            path,
+            decode_longest,
+            MAX_PDF_IMAGE_PIXELS,
+            loader_override,
+        ) else {
             return self.image_alt(alt, indent, quote);
         };
-        let resized = if px_width > decode_width && decode_width >= 1.0 {
-            let target_w = (decode_width as u32).max(1);
-            let target_h = ((decode_width * px_height / px_width).round() as u32).max(1);
-            decoded.resize(target_w, target_h, image::imageops::FilterType::Triangle)
-        } else {
-            decoded
-        };
-        let rgba = resized.to_rgba8();
-        let (surf_w, surf_h) = (rgba.width().cast_signed(), rgba.height().cast_signed());
-        let Ok(surface) = rgba_to_cairo_surface(rgba.as_raw(), surf_w, surf_h) else {
+        let (surf_w, surf_h) = (decoded.width.cast_signed(), decoded.height.cast_signed());
+        // Preserve the decoded bitmap's aspect ratio when header dimensions were estimated (e.g. SVGZ).
+        height = width * f64::from(surf_h.max(1)) / f64::from(surf_w.max(1));
+        if height > page_height {
+            height = page_height;
+            width = height * f64::from(surf_w.max(1)) / f64::from(surf_h.max(1));
+        }
+        let Ok(surface) = rgba_to_cairo_surface(&decoded.pixels, surf_w, surf_h) else {
             return self.image_alt(alt, indent, quote);
         };
 
@@ -2182,6 +2186,20 @@ fn typeset(text: &str, options: &Options) -> Result<(Vec<u8>, u32), cairo::Error
 }
 
 #[cfg(test)]
+fn typeset_with_loader(
+    text: &str,
+    options: &Options,
+    loader: Option<&std::path::Path>,
+) -> Result<(Vec<u8>, u32), cairo::Error> {
+    let blocks = Reader::new(options).read(text);
+    let mut setter = Typesetter::new(options)?;
+    setter.loader_override = loader.map(std::path::Path::to_path_buf);
+    setter.set(&blocks)?;
+    let pages = setter.page;
+    Ok((setter.finish()?, pages))
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -2441,5 +2459,74 @@ mod tests {
         let (pdf, pages) = typeset(&md, &options()).expect("a PDF");
         assert!(pdf.starts_with(b"%PDF-"));
         assert!(pages <= 5, "expected bounded page count, got {pages}");
+    }
+
+    #[test]
+    fn pdf_embeds_local_svg_image_instead_of_dropping_to_alt_text() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time")
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("blink-pdf-svg-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        std::fs::write(
+            dir.join("diagram.svg"),
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 60\"><rect width=\"120\" height=\"60\" fill=\"#2266cc\"/></svg>",
+        )
+        .expect("write svg");
+
+        // Stub picture loader returning a 4x2 drawing frame (12-byte LE header + 32 RGBA bytes)
+        // so the test stays deterministic when the host lacks meridian-picture-loader.
+        let stub = dir.join("stub-picture-loader");
+        std::fs::write(
+            &stub,
+            "#!/bin/sh\nprintf '\\004\\000\\000\\000\\002\\000\\000\\000\\001\\000\\000\\000'\nprintf '\\042\\146\\314\\377\\042\\146\\314\\377\\042\\146\\314\\377\\042\\146\\314\\377\\042\\146\\314\\377\\042\\146\\314\\377\\042\\146\\314\\377\\042\\146\\314\\377'\n",
+        )
+        .expect("write stub loader");
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod stub loader");
+
+        let mut opts = options();
+        opts.base_dir = Some(dir.clone());
+        let has_image = |pdf: &[u8]| {
+            pdf.windows(b"/Subtype /Image".len())
+                .any(|window| window == b"/Subtype /Image")
+        };
+
+        let (pdf, pages) =
+            typeset_with_loader("![Vector Diagram](diagram.svg)\n", &opts, Some(&stub))
+                .expect("a PDF");
+        assert!(pdf.starts_with(b"%PDF-"));
+        assert!(pages >= 1);
+        assert!(
+            has_image(&pdf),
+            "PDF export dropped local SVG instead of embedding an image XObject"
+        );
+
+        let (fallback, _) = typeset_with_loader(
+            "![Vector Diagram](diagram.svg)\n",
+            &opts,
+            Some(std::path::Path::new("/nonexistent/meridian-picture-loader")),
+        )
+        .expect("fallback PDF");
+        assert!(fallback.starts_with(b"%PDF-"));
+        assert!(
+            !has_image(&fallback),
+            "missing loader should fall back cleanly to alt text"
+        );
+
+        if crate::picture::has_picture_loader() {
+            let (real_pdf, _) = typeset("![Vector Diagram](diagram.svg)\n", &opts).expect("a PDF");
+            assert!(
+                has_image(&real_pdf),
+                "real meridian-picture-loader failed to embed local SVG in PDF"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

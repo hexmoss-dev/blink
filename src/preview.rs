@@ -1150,7 +1150,7 @@ fn cached_image_dimensions(path: &Path) -> Option<(u32, u32)> {
         {
             return *dims;
         }
-        let dims = image::image_dimensions(path).ok();
+        let dims = crate::picture::dimensions(path);
         if cache.len() >= MAX_IMAGE_DIM_CACHE {
             cache.clear();
         }
@@ -1806,5 +1806,139 @@ Body[^1].
 
         let (narrow_w, _) = preview_image_box(1600, 800, None, 900.0, 360.0);
         assert!((narrow_w - 304.0).abs() < 1e-3, "{narrow_w}");
+    }
+
+    fn isobmff_box(kind: [u8; 4], body: &[u8]) -> Vec<u8> {
+        let len = u32::try_from(8 + body.len()).expect("box fits u32");
+        let mut out = Vec::with_capacity(8 + body.len());
+        out.extend_from_slice(&len.to_be_bytes());
+        out.extend_from_slice(&kind);
+        out.extend_from_slice(body);
+        out
+    }
+
+    fn synthetic_heif(brand: [u8; 4], width: u32, height: u32, rotation: Option<u8>) -> Vec<u8> {
+        let mut ftyp_body = Vec::new();
+        ftyp_body.extend_from_slice(&brand);
+        ftyp_body.extend_from_slice(&0u32.to_be_bytes());
+        ftyp_body.extend_from_slice(b"mif1");
+        let ftyp = isobmff_box(*b"ftyp", &ftyp_body);
+
+        let pitm = isobmff_box(*b"pitm", &[0, 0, 0, 0, 0, 1]);
+        let mut ispe_body = vec![0, 0, 0, 0];
+        ispe_body.extend_from_slice(&width.to_be_bytes());
+        ispe_body.extend_from_slice(&height.to_be_bytes());
+        let mut ipco_body = isobmff_box(*b"ispe", &ispe_body);
+        let mut ipma_body = vec![0, 0, 0, 0, 0, 0, 0, 1, 0, 1];
+        if let Some(angle) = rotation {
+            ipco_body.extend_from_slice(&isobmff_box(*b"irot", &[angle]));
+            ipma_body.extend_from_slice(&[2, 1, 2]);
+        } else {
+            ipma_body.extend_from_slice(&[1, 1]);
+        }
+        let mut iprp_body = isobmff_box(*b"ipco", &ipco_body);
+        iprp_body.extend_from_slice(&isobmff_box(*b"ipma", &ipma_body));
+
+        let mut meta_body = vec![0, 0, 0, 0];
+        meta_body.extend_from_slice(&pitm);
+        meta_body.extend_from_slice(&isobmff_box(*b"iprp", &iprp_body));
+
+        let mut file = ftyp;
+        file.extend_from_slice(&isobmff_box(*b"meta", &meta_body));
+        file
+    }
+
+    fn png_bytes(width: u32, height: u32) -> Vec<u8> {
+        let img = image::RgbaImage::from_pixel(width, height, image::Rgba([40, 100, 200, 255]));
+        let mut buf = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+            .expect("encode PNG");
+        buf
+    }
+
+    #[test]
+    fn preview_compiles_svg_avif_heic_jxl_and_mismatched_extension_images_with_dimensions() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time")
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("blink-preview-img-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+
+        std::fs::write(
+            dir.join("diagram.svg"),
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 120\"><rect width=\"240\" height=\"120\"/></svg>",
+        )
+        .expect("write svg");
+        std::fs::write(
+            dir.join("sized.svg"),
+            "<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"160pt\" height=\"80pt\"/>",
+        )
+        .expect("write sized svg");
+        std::fs::write(
+            dir.join("photo.avif"),
+            synthetic_heif(*b"avif", 640, 480, None),
+        )
+        .expect("write avif");
+        std::fs::write(
+            dir.join("portrait.heic"),
+            synthetic_heif(*b"heic", 800, 600, Some(1)),
+        )
+        .expect("write heic");
+        // Naked JXL codestream: small=1, height=(19+1)*8=160, ratio=7 (2:1 => width=320), all_default=1.
+        std::fs::write(dir.join("wide.jxl"), [0xFF, 0x0A, 0xE7, 0x03]).expect("write raw jxl");
+        // ISOBMFF JXL container with jxlc codestream: height=(15+1)*8=128, ratio=7 => width=256.
+        let mut jxl_box = Vec::from(*b"\0\0\0\x0cJXL \r\n\x87\n");
+        jxl_box.extend_from_slice(&isobmff_box(*b"jxlc", &[0xFF, 0x0A, 0xDF, 0x03]));
+        std::fs::write(dir.join("box.jxl"), jxl_box).expect("write container jxl");
+        std::fs::write(dir.join("mismatched.jpg"), png_bytes(40, 20)).expect("write mismatched");
+        std::fs::write(dir.join("noext"), png_bytes(30, 15)).expect("write noext");
+        std::fs::write(dir.join("plain.txt"), b"not an image").expect("write txt");
+
+        let md = "\
+![svg](diagram.svg)
+![sized](sized.svg)
+![avif](photo.avif)
+![heic](portrait.heic)
+![jxl](wide.jxl)
+![jxlbox](box.jxl)
+![mismatch](mismatched.jpg)
+![noext](noext)
+![text](plain.txt)
+";
+        let style = PreviewStyle {
+            base_dir: Some(&dir),
+            ..sample_style()
+        };
+        let doc = PreviewDoc::compile(md, &style);
+        let found: Vec<(&str, Option<(u32, u32)>)> = doc
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                PreviewBlock::Image {
+                    alt, dimensions, ..
+                } => Some((alt.as_str(), *dimensions)),
+                _ => None,
+            })
+            .collect();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(
+            found,
+            vec![
+                ("svg", Some((240, 120))),
+                ("sized", Some((213, 107))),
+                ("avif", Some((640, 480))),
+                ("heic", Some((600, 800))),
+                ("jxl", Some((320, 160))),
+                ("jxlbox", Some((256, 128))),
+                ("mismatch", Some((40, 20))),
+                ("noext", Some((30, 15))),
+                ("text", None),
+            ]
+        );
     }
 }
