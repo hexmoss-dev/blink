@@ -219,6 +219,17 @@ impl PendingClose {
     }
 }
 
+/// Target resolved off the UI thread while preserving the caller's open order.
+#[derive(Debug, Clone)]
+pub enum ClassifiedTarget {
+    Folder(PathBuf),
+    File {
+        path: PathBuf,
+        canonical: Option<PathBuf>,
+        result: Result<(String, Option<FileFingerprint>), FileOpenError>,
+    },
+}
+
 /// Messages processed by [`BlinkApp`].
 #[derive(Clone, Debug)]
 pub enum Msg {
@@ -261,7 +272,7 @@ pub enum Msg {
     PromptOpenFile(u64),
     PromptOpenFolder(u64),
     PortalError(u64, String),
-    TargetsClassified(u64, Vec<(PathBuf, bool)>),
+    TargetsClassified(u64, Vec<ClassifiedTarget>),
     OpenFilePath(u64, PathBuf, bool),
     FileOpened {
         win_id: u64,
@@ -639,8 +650,17 @@ impl BlinkApp {
                 let classified = paths
                     .into_iter()
                     .map(|path| {
-                        let is_dir = path.is_dir();
-                        (path, is_dir)
+                        if path.is_dir() {
+                            ClassifiedTarget::Folder(path)
+                        } else {
+                            let canonical = fs::canonicalize(&path).ok();
+                            let result = read_document_bounded(&path);
+                            ClassifiedTarget::File {
+                                path,
+                                canonical,
+                                result,
+                            }
+                        }
                     })
                     .collect();
                 Msg::TargetsClassified(win_id, classified)
@@ -673,13 +693,16 @@ impl BlinkApp {
         self.classify_paths_off_thread(win_id, paths);
     }
 
-    fn apply_classified_targets(&mut self, win_id: u64, classified: Vec<(PathBuf, bool)>) {
+    fn apply_classified_targets(&mut self, win_id: u64, classified: Vec<ClassifiedTarget>) {
         self.pending_io = self.pending_io.saturating_sub(1);
-        for (path, is_dir) in classified {
-            if is_dir {
-                self.open_folder(win_id, path, false);
-            } else {
-                self.open_file(win_id, path, false);
+        for target in classified {
+            match target {
+                ClassifiedTarget::Folder(path) => self.open_folder(win_id, path, false),
+                ClassifiedTarget::File {
+                    path,
+                    canonical,
+                    result,
+                } => self.apply_loaded_file(win_id, path, canonical, false, result),
             }
         }
     }
@@ -774,6 +797,17 @@ impl BlinkApp {
         result: Result<(String, Option<FileFingerprint>), FileOpenError>,
     ) {
         self.pending_io = self.pending_io.saturating_sub(1);
+        self.apply_loaded_file(win_id, path, canonical, force_new_window, result);
+    }
+
+    fn apply_loaded_file(
+        &mut self,
+        win_id: u64,
+        path: PathBuf,
+        canonical: Option<PathBuf>,
+        force_new_window: bool,
+        result: Result<(String, Option<FileFingerprint>), FileOpenError>,
+    ) {
         if let Some((found_win, idx)) = self.find_open_path(&path, canonical.as_deref()) {
             self.focus_existing_tab(win_id, found_win, idx);
             return;
@@ -2682,7 +2716,6 @@ impl BlinkApp {
             }
             Msg::TargetsClassified(win_id, classified) => {
                 self.apply_classified_targets(win_id, classified);
-                return Dispatch::Handled(false);
             }
             Msg::OpenFilePath(win_id, path, new_win) => self.open_file(win_id, path, new_win),
             Msg::FileOpened {
