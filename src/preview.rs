@@ -1166,8 +1166,8 @@ pub fn render_preview<M: Clone + 'static>(
 ) -> View<M> {
     let body = render_blocks(&doc.blocks, opts);
     col![body]
-        .max_width(opts.content_width)
-        .align(Align::Center, Align::Start)
+        .clamp(opts.content_width, opts.content_width)
+        .align(Align::Fill, Align::Start)
         .margin(Insets::xy(28.0, 20.0))
         .expand_width()
         .into()
