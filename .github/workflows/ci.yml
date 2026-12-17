@@ -33,7 +33,7 @@ jobs:
         run: >
           dnf install -y --setopt=install_weak_deps=False
           git-core rust cargo rustfmt clippy just gcc
-          cairo-devel pango-devel fontconfig-devel wayland-devel libxkbcommon-devel
+          cairo-devel cairo-gobject-devel pango-devel fontconfig-devel wayland-devel libxkbcommon-devel
           desktop-file-utils appstream
           rpm-build rpmlint cargo-rpm-macros
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,7 +60,7 @@ jobs:
         run: >
           dnf install -y --setopt=install_weak_deps=False
           git-core rust cargo just gcc
-          cairo-devel pango-devel fontconfig-devel wayland-devel libxkbcommon-devel
+          cairo-devel cairo-gobject-devel pango-devel fontconfig-devel wayland-devel libxkbcommon-devel
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
