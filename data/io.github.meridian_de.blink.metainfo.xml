@@ -35,8 +35,8 @@
     <name xml:lang="uk">sachesi</name>
   </developer>
   <branding>
-    <color type="primary" scheme_preference="light">#57e389</color>
-    <color type="primary" scheme_preference="dark">#26a269</color>
+    <color type="primary" scheme_preference="light">#f8f1e3</color>
+    <color type="primary" scheme_preference="dark">#876524</color>
   </branding>
   <content_rating type="oars-1.1"/>
   <provides>
