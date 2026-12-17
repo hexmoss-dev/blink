@@ -4,7 +4,7 @@
 
 Name:           blink
 # The release workflow and Copr set Version to the tag they build.
-Version:        0.9.1
+Version:        0.9.2
 Release:        1%{?dist}
 Summary:        Edit Markdown with a live preview
 
@@ -104,6 +104,9 @@ test -x %{buildroot}%{_bindir}/blink
 %{_datadir}/icons/hicolor/symbolic/apps/%{app_id}-symbolic.svg
 
 %changelog
+* Thu Dec 17 2026 sachesi <xsachesi@pm.me> - 0.9.2-1
+- Release 0.9.2 with local SVG, AVIF, HEIC, and JPEG XL image support in preview and exports
+
 * Thu Dec 17 2026 sachesi <xsachesi@pm.me> - 0.9.1-1
 - Release 0.9.1 with single-pane Source and Preview views clamped to content width
 
