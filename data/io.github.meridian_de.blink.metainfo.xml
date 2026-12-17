@@ -81,6 +81,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.9.1" date="2026-12-17">
+      <description>
+        <p>Single-pane Source and Preview views fill the configured content width in wide windows and stretch to the available width in narrow windows, keeping the editor from collapsing to a narrow column and short previews from shrinking to heading width.</p>
+        <p xml:lang="ru">Однопанельные режимы исходного текста и предпросмотра заполняют заданную ширину содержимого в широких окнах и растягиваются на всю доступную ширину в узких окнах: редактор больше не сжимается в узкую колонку, а короткие документы не сужаются до ширины заголовка.</p>
+        <p xml:lang="uk">Однопанельні режими початкового тексту та перегляду заповнюють задану ширину вмісту в широких вікнах і розтягуються на всю доступну ширину у вузьких вікнах: редактор більше не стискається у вузьку колонку, а короткі документи не звужуються до ширини заголовка.</p>
+      </description>
+    </release>
     <release version="0.9.0" date="2026-12-17">
       <description>
         <p>Rebuilt Blink on the Meridian desktop toolkit with multi-tab editing and window detachment, source, preview, and split view modes, interactive task lists, typeset math, folder sidebar browsing, crash recovery and external disk-conflict guards, HTML and PDF export, and English, Russian, and Ukrainian localization.</p>
