@@ -81,6 +81,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.9.3" date="2026-12-17">
+      <description>
+        <p>Built against desktop toolkit libraries 0.6.0 with refreshed window rendering, widget styling, and layout behavior.</p>
+        <p xml:lang="ru">Собрано с библиотеками набора инструментов рабочего стола 0.6.0 с обновлённой отрисовкой окон, оформлением виджетов и компоновкой.</p>
+        <p xml:lang="uk">Зібрано з бібліотеками набору інструментів робочого столу 0.6.0 з оновленим відтворенням вікон, оформленням віджетів і компонуванням.</p>
+      </description>
+    </release>
     <release version="0.9.2" date="2026-12-17">
       <description>
         <p>Local SVG, SVGZ, AVIF, HEIC, HEIF, JPEG XL, and extensionless or mismatched-extension images render in the live preview with their intrinsic aspect ratio and orientation, and embed in PDF and standalone HTML exports.</p>
