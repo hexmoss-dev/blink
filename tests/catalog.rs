@@ -1,4 +1,4 @@
-//! Verifies catalog integrity across English and Ukrainian Fluent files,
+//! Verifies catalog integrity across English, Russian, and Ukrainian Fluent files,
 //! source `tr!` call parity, and live plural resolution via `meridian-i18n`.
 
 use std::{
@@ -72,6 +72,10 @@ fn translations_have_exact_key_and_variable_parity() {
     }
 
     assert!(
+        checked.contains("ru"),
+        "expected Russian catalog in locale/ru/"
+    );
+    assert!(
         checked.contains("uk"),
         "expected Ukrainian catalog in locale/uk/"
     );
@@ -86,7 +90,7 @@ fn plural_resolution_via_meridian_i18n() {
     }
 
     let exe = env::current_exe().expect("test executable path");
-    for (lang, posix) in [("en-US", "C"), ("uk", "uk_UA.UTF-8")] {
+    for (lang, posix) in [("en-US", "C"), ("ru", "ru_RU.UTF-8"), ("uk", "uk_UA.UTF-8")] {
         let output = Command::new(&exe)
             .args([
                 "--exact",
@@ -161,6 +165,41 @@ fn assert_plurals_for(lang: &str) {
             assert_eq!(
                 tr!(@ catalog, "matches-replaced", count = 3_usize),
                 "3 matches replaced"
+            );
+        }
+        "ru" => {
+            assert_eq!(tr!(@ catalog, "word-count", count = 1_usize), "1 слово");
+            assert_eq!(tr!(@ catalog, "word-count", count = 2_usize), "2 слова");
+            assert_eq!(tr!(@ catalog, "word-count", count = 5_usize), "5 слов");
+            assert_eq!(tr!(@ catalog, "char-count", count = 1_usize), "1 символ");
+            assert_eq!(tr!(@ catalog, "char-count", count = 3_usize), "3 символа");
+            assert_eq!(
+                tr!(@ catalog, "char-count", count = 10_usize),
+                "10 символов"
+            );
+            assert_eq!(
+                tr!(@ catalog, "matches-replaced", count = 1_usize),
+                "Заменено 1 совпадение"
+            );
+            assert_eq!(
+                tr!(@ catalog, "matches-replaced", count = 2_usize),
+                "Заменено 2 совпадения"
+            );
+            assert_eq!(
+                tr!(@ catalog, "matches-replaced", count = 5_usize),
+                "Заменено 5 совпадений"
+            );
+            assert_eq!(
+                tr!(@ catalog, "folder-truncated", count = 1_usize),
+                "Показан только первый 1 файл"
+            );
+            assert_eq!(
+                tr!(@ catalog, "folder-truncated", count = 2_usize),
+                "Показаны только первые 2 файла"
+            );
+            assert_eq!(
+                tr!(@ catalog, "folder-truncated", count = 5_usize),
+                "Показаны только первые 5 файлов"
             );
         }
         "uk" => {
