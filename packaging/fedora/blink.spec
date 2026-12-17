@@ -4,7 +4,7 @@
 
 Name:           blink
 # The release workflow and Copr set Version to the tag they build.
-Version:        0.8.1
+Version:        0.9.0
 Release:        1%{?dist}
 Summary:        Edit Markdown with a live preview
 
@@ -104,5 +104,8 @@ test -x %{buildroot}%{_bindir}/blink
 %{_datadir}/icons/hicolor/symbolic/apps/%{app_id}-symbolic.svg
 
 %changelog
+* Thu Dec 17 2026 sachesi <xsachesi@pm.me> - 0.9.0-1
+- Release 0.9.0 against Meridian 0.5.0 crates with English, Russian, and Ukrainian catalogs
+
 * Sun Dec 13 2026 sachesi <xsachesi@pm.me> - 0.8.1-1
 - Build Blink on meridian-toolkit with Fluent catalogs under io.github.meridian_de.blink
