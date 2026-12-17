@@ -9,6 +9,7 @@ mod i18n;
 mod markdown;
 mod math;
 mod pdf;
+mod picture;
 mod preview;
 mod syntax;
 #[cfg(test)]

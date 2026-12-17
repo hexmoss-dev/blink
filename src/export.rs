@@ -116,25 +116,11 @@ fn image_data_uri(path: &Path) -> Option<String> {
         return None;
     }
     let bytes = std::fs::read(path).ok()?;
-    let mime = guess_image_mime(path, &bytes)?;
+    let mime = crate::picture::mime_type(&bytes)?;
     Some(format!(
         "data:{mime};base64,{}",
         Base64::encode_string(&bytes)
     ))
-}
-
-fn guess_image_mime(path: &Path, bytes: &[u8]) -> Option<&'static str> {
-    if let Ok(format) = image::guess_format(bytes) {
-        return Some(format.to_mime_type());
-    }
-    let ext = path.extension().and_then(|e| e.to_str())?;
-    if ext.eq_ignore_ascii_case("svg") {
-        let head = String::from_utf8_lossy(&bytes[..bytes.len().min(512)]);
-        if head.contains("<svg") {
-            return Some("image/svg+xml");
-        }
-    }
-    None
 }
 
 /// The style of the run of `runs` that holds byte `offset`.
@@ -791,7 +777,34 @@ mod tests {
         svg.push('€');
         svg.push_str(" --></svg>");
         assert_eq!(
-            guess_image_mime(Path::new("diagram.svg"), svg.as_bytes()),
+            crate::picture::mime_type(svg.as_bytes()),
+            Some("image/svg+xml")
+        );
+    }
+
+    #[test]
+    fn export_recognizes_avif_heic_jxl_and_svg_after_long_comment() {
+        let mut avif = Vec::new();
+        avif.extend_from_slice(&20u32.to_be_bytes());
+        avif.extend_from_slice(b"ftypavif\0\0\0\0mif1");
+        assert_eq!(crate::picture::mime_type(&avif), Some("image/avif"));
+
+        let mut heic = Vec::new();
+        heic.extend_from_slice(&20u32.to_be_bytes());
+        heic.extend_from_slice(b"ftypheic\0\0\0\0mif1");
+        assert_eq!(crate::picture::mime_type(&heic), Some("image/heic"));
+
+        assert_eq!(
+            crate::picture::mime_type(&[0xFF, 0x0A, 0xE7, 0x03]),
+            Some("image/jxl")
+        );
+
+        let long_comment = format!(
+            "<!-- {} --><svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+            "x".repeat(600)
+        );
+        assert_eq!(
+            crate::picture::mime_type(long_comment.as_bytes()),
             Some("image/svg+xml")
         );
     }
