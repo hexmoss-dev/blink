@@ -81,6 +81,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.9.0" date="2026-12-17">
+      <description>
+        <p>Rebuilt Blink on the Meridian desktop toolkit with multi-tab editing and window detachment, source, preview, and split view modes, interactive task lists, typeset math, folder sidebar browsing, crash recovery and external disk-conflict guards, HTML and PDF export, and English, Russian, and Ukrainian localization.</p>
+        <p xml:lang="ru">Пересобран Blink на базе набора инструментов рабочего стола Meridian: работа во вкладках и вынос вкладок в отдельные окна, режимы исходного текста, предпросмотра и разделённого вида, интерактивные списки задач, вёрстка математики, боковая панель папки, восстановление после сбоев и защита от внешних изменений на диске, экспорт в HTML и PDF, а также английская, русская и украинская локализация.</p>
+        <p xml:lang="uk">Перебудовано Blink на базі набору інструментів робочого столу Meridian із редагуванням у вкладках і винесенням вкладок в окремі вікна, режимами початкового тексту, перегляду та розділеного вигляду, інтерактивними списками завдань, версткою математики, бічною панеллю теки, відновленням після збоїв і захистом від зовнішніх змін на диску, експортом у HTML і PDF та англійською, російською й українською локалізацією.</p>
+      </description>
+    </release>
     <release version="0.8.1" date="2026-11-23">
       <description>
         <p>The preview no longer stalls on crafted wiki links with long runs of pipes or nested images. Staged installs omit system desktop caches.</p>
