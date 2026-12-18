@@ -564,13 +564,8 @@ fn build_find_rows(
         .min_size(TOGGLE_PILL_MIN_WIDTH, 28.0)
         .tooltip(case_tip.clone())
         .accessible_name(case_tip)
-        .toggled(tab.search.case_sensitive)
+        .active(tab.search.case_sensitive)
         .on_press(Msg::ToggleCaseSensitive(win_id));
-    let case_btn = if tab.search.case_sensitive {
-        case_btn.suggested()
-    } else {
-        case_btn
-    };
     let prev_btn = icon_button("go-up-symbolic", crate::tr!("previous-match"))
         .small()
         .enabled(has_matches)
@@ -582,7 +577,7 @@ fn build_find_rows(
     let replace_toggle = view_mode.shows_source().then(|| {
         icon_button("edit-find-replace-symbolic", crate::tr!("find-replace"))
             .small()
-            .toggled(tab.search.replace_open)
+            .active(tab.search.replace_open)
             .on_press(Msg::ToggleReplace(win_id))
     });
     let close_btn = icon_button("window-close-symbolic", crate::tr!("close-search"))
