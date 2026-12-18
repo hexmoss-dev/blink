@@ -81,6 +81,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.9.4" date="2026-12-18">
+      <description>
+        <p>Narrow windows float the mode switcher at the bottom, active search and toolbar Find toggles show soft accent styling and toggled accessibility state, and preview images scale to narrow split panes via aspect-fit layout on meridian-toolkit 0.6.1.</p>
+        <p xml:lang="ru">В узких окнах переключатель режимов отображается в нижней плавающей панели, активные переключатели поиска и кнопка поиска на панели инструментов используют мягкую акцентную подсветку и состояние переключения, а изображения в предпросмотре масштабируются под узкую разделённую панель с сохранением пропорций на базе meridian-toolkit 0.6.1.</p>
+        <p xml:lang="uk">У вузьких вікнах перемикач режимів розташовується в нижній плаваючій панелі, активні перемикачі пошуку й кнопка пошуку на панелі інструментів мають м'яке акцентне підсвічування та стан перемикача, а зображення в попередньому перегляді масштабуються під вузьку розділену панель зі збереженням пропорцій на базі meridian-toolkit 0.6.1.</p>
+      </description>
+    </release>
     <release version="0.9.3" date="2026-12-17">
       <description>
         <p>Built against desktop toolkit libraries 0.6.0 with refreshed window rendering, widget styling, and layout behavior.</p>
