@@ -156,7 +156,6 @@ pub struct DocumentTab {
     pub disk_conflict: Option<DiskConflict>,
     pub backup_id: String,
     pub last_backup_hash: Option<u64>,
-    recovered_dirty: bool,
     pub save_generation: u64,
     pub autosave_in_flight: Option<u64>,
     pub details_open: Rc<HashMap<usize, bool>>,
@@ -238,7 +237,6 @@ impl DocumentTab {
             disk_conflict: None,
             backup_id,
             last_backup_hash: None,
-            recovered_dirty: false,
             save_generation: 0,
             autosave_in_flight: None,
             details_open: Rc::new(HashMap::new()),
@@ -286,6 +284,7 @@ impl DocumentTab {
 
     pub fn from_recovery(id: u64, record: &BackupRecord, text: &str) -> Self {
         let handle = CodeEditorHandle::from_str(text);
+        handle.mark_modified();
         let path = record.original_path.clone();
         let (fingerprint, disk_conflict) = match path.as_deref() {
             Some(p) => match FileFingerprint::read_from_path(p) {
@@ -316,18 +315,15 @@ impl DocumentTab {
             fingerprint,
             record.backup_id.clone(),
         );
-        tab.recovered_dirty = true;
         tab.disk_conflict = disk_conflict;
         tab
     }
 
     pub fn mark_saved(&mut self) {
-        self.recovered_dirty = false;
         self.handle.mark_saved();
     }
 
     pub fn load_text(&mut self, text: &str) {
-        self.recovered_dirty = false;
         self.handle.load_text(text);
     }
 
@@ -359,7 +355,7 @@ impl DocumentTab {
     }
 
     pub fn is_modified(&self) -> bool {
-        self.recovered_dirty || self.handle.is_modified()
+        self.handle.is_modified()
     }
 
     pub fn is_empty_untitled(&self) -> bool {
@@ -789,7 +785,7 @@ mod tests {
         // Simulate external edit while Blink was closed.
         std::fs::write(&path, "newer external edit on disk\r\n").unwrap();
 
-        let tab = DocumentTab::from_recovery(1, &record, "recovered\r\nline 2\r\n");
+        let mut tab = DocumentTab::from_recovery(1, &record, "recovered\r\nline 2\r\n");
         assert_eq!(tab.text(), "recovered\r\nline 2\r\n");
         assert!(tab.is_modified());
         assert!(
@@ -797,6 +793,20 @@ mod tests {
             "first Ctrl+Z on recovered document must not erase all recovered text"
         );
         assert_eq!(tab.disk_conflict, Some(DiskConflict::ModifiedExternally));
+
+        // Undoing back to the recovered snapshot must keep the buffer modified until saved or reloaded.
+        tab.handle.insert("extra ");
+        assert!(tab.handle.undo());
+        assert_eq!(tab.text(), "recovered\r\nline 2\r\n");
+        assert!(tab.is_modified());
+
+        tab.mark_saved();
+        assert!(!tab.is_modified());
+
+        let mut reloaded = DocumentTab::from_recovery(2, &record, "recovered\r\n");
+        assert!(reloaded.is_modified());
+        reloaded.load_text("fresh from disk\r\n");
+        assert!(!reloaded.is_modified());
 
         let _ = std::fs::remove_dir_all(dir);
     }
