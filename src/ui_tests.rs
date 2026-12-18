@@ -1464,3 +1464,65 @@ fn narrow_view_switcher_floats_at_bottom_and_hides_in_focus_mode() {
 
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn toolbar_find_button_toggles_search_and_reports_active_state() {
+    use meridian_toolkit::{CheckState, Role};
+
+    let (mut driver, dir) = new_driver("toolbar-find-toggle");
+    let path = dir.join("find.md");
+    fs::write(&path, "alpha beta\n").unwrap();
+    open_file(&mut driver, MAIN_WINDOW, path, false);
+
+    assert_eq!(driver.check_state("Find"), Some(CheckState::Unchecked));
+    assert!(
+        driver
+            .drawn_background_of_key(("find-toggle", MAIN_WINDOW))
+            .is_none()
+    );
+
+    driver.press_as(Role::Button, "Find");
+    assert!(driver.with(|app| app.main_window.active().unwrap().search.open));
+    assert!(
+        driver
+            .drawn_background_of_key(("find-toggle", MAIN_WINDOW))
+            .is_some()
+    );
+
+    driver.press_as(Role::Button, "Find");
+    assert!(!driver.with(|app| app.main_window.active().unwrap().search.open));
+    assert_eq!(driver.check_state("Find"), Some(CheckState::Unchecked));
+    assert!(
+        driver
+            .drawn_background_of_key(("find-toggle", MAIN_WINDOW))
+            .is_none()
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn preview_image_scales_to_narrow_split_pane_via_aspect_fit() {
+    let dir = unique_test_dir("aspect-fit-narrow-split");
+    let img_path = dir.join("wide.png");
+    fs::write(&img_path, crate::preview::png_bytes(1600, 800)).unwrap();
+    let md_path = dir.join("doc.md");
+    fs::write(&md_path, "![Wide banner](wide.png)\n").unwrap();
+
+    let backups = dir.join("backups");
+    let mut driver = AppDriver::with_size(1000.0, 700.0, |sender| {
+        BlinkApp::new_for_test(sender, backups)
+    });
+    open_file(&mut driver, MAIN_WINDOW, md_path, false);
+    driver.send(Msg::SetViewMode(MAIN_WINDOW, ViewMode::Split));
+    driver.resize(800.0, 700.0);
+
+    let (_, (prev_w, _)) = crate::app::last_split_pane_sizes();
+    let (_, col_w) = crate::app::last_content_column_widths();
+    assert!(
+        prev_w < 500.0 && col_w <= prev_w + 1.0,
+        "split preview column ({col_w}) must fit narrow pane ({prev_w}) without horizontal overflow"
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}

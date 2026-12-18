@@ -120,7 +120,6 @@ pub struct DocWindow {
     pub content_width: i32,
     pub width: f32,
     pub page_width: f32,
-    pub preview_width: f32,
     tab_subtitles: Rc<[Option<String>]>,
     #[cfg(test)]
     subtitle_computes: usize,
@@ -147,7 +146,6 @@ impl DocWindow {
             content_width,
             width,
             page_width: width,
-            preview_width: width,
             tab_subtitles: Rc::from([None]),
             #[cfg(test)]
             subtitle_computes: 0,
@@ -244,7 +242,6 @@ pub enum Msg {
     SetContentWidth(u64, i32),
     WindowChanged(u64, WindowGeometry),
     PagePlaced(u64, f32),
-    PreviewPlaced(u64, f32),
     #[cfg(test)]
     Noop,
     RequestCloseWindow(u64),
@@ -2469,17 +2466,6 @@ impl BlinkApp {
                         let diff = (win.page_width - width).abs() > 0.5;
                         if diff {
                             win.page_width = width;
-                        }
-                        diff
-                    });
-                return Dispatch::Handled(changed);
-            }
-            Msg::PreviewPlaced(win_id, width) => {
-                let changed = width > 0.0
-                    && self.window_mut(win_id).is_some_and(|win| {
-                        let diff = (win.preview_width - width).abs() > 0.5;
-                        if diff {
-                            win.preview_width = width;
                         }
                         diff
                     });
