@@ -1124,7 +1124,6 @@ pub struct PreviewViewOpts<'a, M> {
     pub dark_mode: bool,
     pub font_size: f32,
     pub content_width: f32,
-    pub pane_width: f32,
     pub text_font: Option<&'a str>,
     pub monospace_font: Option<&'a str>,
     pub details_open: &'a HashMap<usize, bool>,
@@ -1589,21 +1588,10 @@ fn render_details<M: Clone + 'static>(
         .into()
 }
 
-fn preview_image_box(
-    raw_w: u32,
-    raw_h: u32,
-    width: Option<i32>,
-    content_width: f32,
-    pane_width: f32,
-) -> (f32, f32) {
+fn preview_image_box(raw_w: u32, raw_h: u32, width: Option<i32>, content_width: f32) -> (f32, f32) {
     let (shown_w, shown_h) =
         markdown::shown_size((raw_w.cast_signed(), raw_h.cast_signed()), width);
-    let effective_pane = if pane_width > 0.0 {
-        content_width.min(pane_width)
-    } else {
-        content_width
-    };
-    let max_w = (effective_pane - 56.0).max(120.0);
+    let max_w = (content_width - 56.0).max(120.0);
     let target_w = (shown_w.max(1) as f32).min(max_w);
     let target_h = (target_w * (shown_h.max(1) as f32) / (shown_w.max(1) as f32)).max(1.0);
     (target_w, target_h)
@@ -1623,21 +1611,27 @@ fn render_image<M: Clone + 'static>(
             .wrap()
             .into();
     };
-    let (target_w, target_h) =
-        preview_image_box(raw_w, raw_h, width, opts.content_width, opts.pane_width);
+    let (target_w, target_h) = preview_image_box(raw_w, raw_h, width, opts.content_width);
 
     let horizontal = match align {
         Some(HtmlAlign::Right) => Align::End,
         _ => Align::Center,
     };
     let pic = fitted_picture(path.to_path_buf())
-        .min_size(target_w, target_h)
-        .max_width(target_w)
-        .max_height(target_h)
+        .aspect_fit(target_w, target_h)
         .radius(6.0)
         .accessible_name(alt.to_owned())
         .align(horizontal, Align::Start);
     col![pic].expand_width().into()
+}
+
+#[cfg(test)]
+pub(crate) fn png_bytes(width: u32, height: u32) -> Vec<u8> {
+    let img = image::RgbaImage::from_pixel(width, height, image::Rgba([40, 100, 200, 255]));
+    let mut buf = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+        .expect("encode PNG");
+    buf
 }
 
 #[cfg(test)]
@@ -1796,16 +1790,86 @@ Body[^1].
     }
 
     #[test]
-    fn preview_image_box_respects_narrow_split_pane_width() {
-        let (w, h) = preview_image_box(1600, 800, None, 900.0, 460.0);
-        assert!((w - 404.0).abs() < 1e-3, "expected 460 - 56 = 404, got {w}");
+    fn preview_image_box_caps_by_content_width_and_explicit_width() {
+        let (w, h) = preview_image_box(1600, 800, None, 900.0);
+        assert!((w - 844.0).abs() < 1e-3, "expected 900 - 56 = 844, got {w}");
         assert!(
-            (h - 202.0).abs() < 1e-3,
-            "expected aspect height 202, got {h}"
+            (h - 422.0).abs() < 1e-3,
+            "expected aspect height 422, got {h}"
         );
 
-        let (narrow_w, _) = preview_image_box(1600, 800, None, 900.0, 360.0);
-        assert!((narrow_w - 304.0).abs() < 1e-3, "{narrow_w}");
+        let (narrow_w, narrow_h) = preview_image_box(1600, 800, Some(300), 900.0);
+        assert!((narrow_w - 300.0).abs() < 1e-3, "{narrow_w}");
+        assert!((narrow_h - 150.0).abs() < 1e-3, "{narrow_h}");
+    }
+
+    struct ImageProbeApp {
+        path: PathBuf,
+        placed: Rc<std::cell::Cell<(f32, f32)>>,
+    }
+
+    impl meridian_toolkit::App for ImageProbeApp {
+        type Message = ();
+        fn update(&mut self, (): ()) {}
+        fn body(&self, _cx: &meridian_toolkit::Context) -> meridian_toolkit::Body<()> {
+            let placed = Rc::clone(&self.placed);
+            let details = HashMap::new();
+            let search = PreviewSearch::default();
+            let opts = PreviewViewOpts {
+                tab_id: 1,
+                dark_mode: false,
+                font_size: 15.0,
+                content_width: 900.0,
+                text_font: None,
+                monospace_font: None,
+                details_open: &details,
+                search: &search,
+                active_match: None,
+                on_link: Rc::new(|_| ()),
+                on_toggle_task: Rc::new(|_| ()),
+                on_toggle_details: Rc::new(|_, _| ()),
+                on_copy_code: Rc::new(|_| ()),
+            };
+            let image = render_image(&self.path, "Banner", None, None, Some((1600, 800)), &opts)
+                .on_placed(move |rect| placed.set((rect.width, rect.height)));
+            meridian_toolkit::Body::page(meridian_toolkit::Page::new(col![image].expand_width()))
+        }
+    }
+
+    #[test]
+    fn render_image_scales_with_aspect_fit_in_narrow_pane() {
+        let dir = std::env::temp_dir().join(format!(
+            "blink-aspect-fit-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("banner.png");
+        std::fs::write(&path, png_bytes(1600, 800)).unwrap();
+
+        let placed = Rc::new(std::cell::Cell::new((0.0, 0.0)));
+        let placed_ref = Rc::clone(&placed);
+        let mut driver =
+            meridian_toolkit::testing::AppDriver::with_size(900.0, 700.0, move |_| ImageProbeApp {
+                path,
+                placed: placed_ref,
+            });
+        let (wide_w, wide_h) = placed.get();
+        assert!(
+            (wide_h - 422.0).abs() <= 1.0 && wide_w >= 844.0,
+            "wide pane should cap image at 844x422, got {wide_w}x{wide_h}"
+        );
+
+        driver.resize(360.0, 700.0);
+        let (narrow_w, narrow_h) = placed.get();
+        assert!(
+            (narrow_w - 360.0).abs() <= 1.0 && (narrow_h - 180.0).abs() <= 1.0,
+            "narrow 360px pane should scale 2:1 image to 360x180, got {narrow_w}x{narrow_h}"
+        );
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn isobmff_box(kind: [u8; 4], body: &[u8]) -> Vec<u8> {
@@ -1846,14 +1910,6 @@ Body[^1].
         let mut file = ftyp;
         file.extend_from_slice(&isobmff_box(*b"meta", &meta_body));
         file
-    }
-
-    fn png_bytes(width: u32, height: u32) -> Vec<u8> {
-        let img = image::RgbaImage::from_pixel(width, height, image::Rgba([40, 100, 200, 255]));
-        let mut buf = Vec::new();
-        img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
-            .expect("encode PNG");
-        buf
     }
 
     #[test]

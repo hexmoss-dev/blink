@@ -81,7 +81,6 @@ pub(super) struct WindowSnapshot {
     pub dragged_tab: Option<usize>,
     pub content_width: i32,
     pub page_width: f32,
-    pub preview_width: f32,
     pub settings: Rc<Settings>,
     pub window_title: String,
     pub overlays: Vec<WindowOverlay>,
@@ -163,11 +162,6 @@ impl WindowSnapshot {
             } else {
                 win.width
             },
-            preview_width: if win.preview_width > 0.0 {
-                win.preview_width
-            } else {
-                win.width
-            },
             settings: Rc::clone(settings),
             window_title: win.window_title(),
             overlays,
@@ -195,12 +189,14 @@ fn build_page_chrome(
         move |idx| Msg::SetViewMode(win_id, ViewMode::from_index(idx)),
     );
     let has_tab = active_tab.is_some();
+    let search_open = active_tab.is_some_and(|t| t.search.open);
     let (focus_icon, focus_tip) = if win.focus_mode {
         ("view-restore-symbolic", crate::tr!("exit-focus-mode"))
     } else {
         ("view-fullscreen-symbolic", crate::tr!("focus-mode"))
     };
     let mut page = Page::new(content)
+        .key("editor")
         .middle(mode_switcher)
         .leading(
             icon_button("document-open-symbolic", crate::tr!("open-document"))
@@ -214,7 +210,13 @@ fn build_page_chrome(
         .action(
             icon_button("edit-find-symbolic", crate::tr!("find"))
                 .enabled(has_tab)
-                .on_press(Msg::OpenFind(win_id)),
+                .active(search_open)
+                .on_press(if search_open {
+                    Msg::CloseSearch(win_id)
+                } else {
+                    Msg::OpenFind(win_id)
+                })
+                .key(("find-toggle", win_id)),
         )
         .action(icon_button(focus_icon, focus_tip).on_press(Msg::ToggleFocusMode(win_id)))
         .toolbar_hidden(win.focus_mode);
@@ -790,7 +792,6 @@ struct PreviewMemo {
     dark_mode: bool,
     font_size_bits: u32,
     content_width_bits: u32,
-    pane_width_bits: u32,
     text_font: Option<String>,
     monospace_font: Option<String>,
     details_rev: u64,
@@ -808,7 +809,6 @@ impl PartialEq for PreviewMemo {
             && self.dark_mode == other.dark_mode
             && self.font_size_bits == other.font_size_bits
             && self.content_width_bits == other.content_width_bits
-            && self.pane_width_bits == other.pane_width_bits
             && self.text_font == other.text_font
             && self.monospace_font == other.monospace_font
             && self.details_rev == other.details_rev
@@ -858,7 +858,6 @@ fn render_memoized_preview(data: &PreviewMemo) -> View<Msg> {
         dark_mode: data.dark_mode,
         font_size: f32::from_bits(data.font_size_bits),
         content_width: f32::from_bits(data.content_width_bits),
-        pane_width: f32::from_bits(data.pane_width_bits),
         text_font: data.text_font.as_deref(),
         monospace_font: data.monospace_font.as_deref(),
         details_open: &data.details_open,
@@ -895,7 +894,6 @@ fn build_preview_pane(win: &WindowSnapshot, tab: &ActiveTabSnapshot, dark_mode: 
                 dark_mode,
                 font_size_bits: win.settings.preview_font_size().to_bits(),
                 content_width_bits: (win.content_width as f32).to_bits(),
-                pane_width_bits: win.preview_width.to_bits(),
                 text_font: win.settings.optional_text_font().map(str::to_owned),
                 monospace_font: win.settings.optional_monospace_font().map(str::to_owned),
                 details_rev: tab.details_rev,
@@ -907,15 +905,13 @@ fn build_preview_pane(win: &WindowSnapshot, tab: &ActiveTabSnapshot, dark_mode: 
         ),
         None => empty(),
     };
-    scroll(Axis::Down, rendered)
-        .expand()
-        .on_placed(move |placed| {
-            #[cfg(test)]
-            LAST_PREVIEW_PLACED.with(|c| c.set((placed.width, placed.height)));
-            Msg::PreviewPlaced(win_id, placed.width)
-        })
-        .key(("preview-scroll", tab_id))
-        .into()
+    let pane = scroll(Axis::Down, rendered).expand();
+    #[cfg(test)]
+    let pane = pane.on_placed(|placed| {
+        LAST_PREVIEW_PLACED.with(|c| c.set((placed.width, placed.height)));
+        Msg::Noop
+    });
+    pane.key(("preview-scroll", tab_id)).into()
 }
 
 fn build_status_bar(
