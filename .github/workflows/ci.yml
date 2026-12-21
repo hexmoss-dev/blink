@@ -97,6 +97,5 @@ jobs:
     uses: $/.github/workflows/copr.yml
     permissions:
       contents: read
-    # A called workflow sees no secrets, its environment's included, unless the
-    # caller passes them on.
-    secrets: inherit # zizmor: ignore[secrets-inherit] runs only after a release
+    secrets:
+      COPR_WEBHOOK: ${{ secrets.COPR_WEBHOOK }}
