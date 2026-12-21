@@ -421,7 +421,12 @@ fn build_tab_bar_row(win: &WindowSnapshot) -> View<Msg> {
         ]
     });
     col![bar]
-        .margin(Insets::xy(10.0, 2.0))
+        .margin(Insets {
+            top: 2.0,
+            right: 10.0,
+            bottom: 2.0,
+            left: 0.0,
+        })
         .expand_width()
         .into()
 }
@@ -562,6 +567,7 @@ fn build_find_rows(
     });
     let case_tip = crate::tr!("case-sensitive");
     let case_btn = button(crate::tr!("match-case-label"))
+        .flat()
         .small()
         .min_size(TOGGLE_PILL_MIN_WIDTH, 28.0)
         .tooltip(case_tip.clone())
@@ -569,15 +575,18 @@ fn build_find_rows(
         .active(tab.search.case_sensitive)
         .on_press(Msg::ToggleCaseSensitive(win_id));
     let prev_btn = icon_button("go-up-symbolic", crate::tr!("previous-match"))
+        .flat()
         .small()
         .enabled(has_matches)
         .on_press(Msg::FindPrev(win_id));
     let next_btn = icon_button("go-down-symbolic", crate::tr!("next-match"))
+        .flat()
         .small()
         .enabled(has_matches)
         .on_press(Msg::FindNext(win_id));
     let replace_toggle = view_mode.shows_source().then(|| {
         icon_button("edit-find-replace-symbolic", crate::tr!("find-replace"))
+            .flat()
             .small()
             .active(tab.search.replace_open)
             .on_press(Msg::ToggleReplace(win_id))
@@ -644,10 +653,12 @@ fn build_replace_rows(
         .focus_within()
         .expand_width();
     let replace_one = button(crate::tr!("replace"))
+        .flat()
         .small()
         .enabled(has_matches)
         .on_press(Msg::ReplaceOne(win_id));
     let replace_all = button(crate::tr!("replace-all"))
+        .flat()
         .small()
         .enabled(has_matches)
         .on_press(Msg::ReplaceAll(win_id));
@@ -700,25 +711,31 @@ fn build_main_content(
 }
 
 fn build_split_panes(win: &WindowSnapshot, tab: &ActiveTabSnapshot, dark_mode: bool) -> View<Msg> {
-    let source = build_source_pane(win, tab)
-        .radius(12.0)
-        .border(1.0, paint::ACCENT.opacity(0.35))
+    let active_bar = empty()
+        .min_size(0.0, 2.0)
+        .background(paint::ACCENT.opacity(0.65))
+        .radius(1.0)
+        .align(Align::Fill, Align::End)
+        .margin(Insets {
+            left: 16.0,
+            right: 16.0,
+            bottom: 2.0,
+            ..Insets::default()
+        })
+        .hidden_from_access()
+        .key("active-pane-indicator");
+    let source = overlay![build_source_pane(win, tab).expand(), active_bar]
+        .expand()
         .clip();
     #[cfg(test)]
     let source = source.on_placed(|placed| {
         LAST_SOURCE_PLACED.with(|c| c.set((placed.width, placed.height)));
         Msg::Noop
     });
-    let preview = build_preview_pane(win, tab, dark_mode).radius(12.0).clip();
-    let split_margin = Insets {
-        top: 4.0,
-        right: 8.0,
-        bottom: 8.0,
-        left: 8.0,
-    };
+    let preview = build_preview_pane(win, tab, dark_mode).expand().clip();
     let (panes, divider): (View<Msg>, View<Msg>) = if win.page_width < NARROW_SPLIT_WIDTH {
         let panes = col![source, preview]
-            .spacing(9.0)
+            .spacing(1.0)
             .homogeneous()
             .align(Align::Fill, Align::Fill)
             .expand()
@@ -727,11 +744,12 @@ fn build_split_panes(win: &WindowSnapshot, tab: &ActiveTabSnapshot, dark_mode: b
             .min_size(0.0, 1.0)
             .background(Paint::Foreground(style::LINE))
             .align(Align::Fill, Align::Center)
-            .hidden_from_access();
+            .hidden_from_access()
+            .key("split-divider");
         (panes, divider)
     } else {
         let panes = row![source, preview]
-            .spacing(9.0)
+            .spacing(1.0)
             .homogeneous()
             .align(Align::Fill, Align::Fill)
             .expand()
@@ -740,12 +758,12 @@ fn build_split_panes(win: &WindowSnapshot, tab: &ActiveTabSnapshot, dark_mode: b
             .min_size(1.0, 0.0)
             .background(Paint::Foreground(style::LINE))
             .align(Align::Center, Align::Fill)
-            .hidden_from_access();
+            .hidden_from_access()
+            .key("split-divider");
         (panes, divider)
     };
     overlay![panes, divider]
         .align(Align::Fill, Align::Fill)
-        .margin(split_margin)
         .expand()
         .into()
 }
@@ -998,41 +1016,44 @@ fn build_folder_sidebar(
     .key(("folder-search", win_id));
 
     let shown = folder_state.shown_entries();
-
-    let body: View<Msg> = if folder_state.listing.entries.is_empty() {
-        empty_state("folder-symbolic", crate::tr!("no-markdown-files"))
-            .description(crate::tr!("no-markdown-files-desc"))
-            .expand()
-            .into()
+    let mut items: Vec<View<Msg>> = vec![header.into(), filter_entry.into()];
+    if folder_state.listing.entries.is_empty() {
+        items.push(
+            empty_state("folder-symbolic", crate::tr!("no-markdown-files"))
+                .description(crate::tr!("no-markdown-files-desc"))
+                .into(),
+        );
     } else if shown.is_empty() {
-        empty_state("edit-find-symbolic", crate::tr!("no-results-found"))
-            .description(crate::tr!("try-different-search"))
-            .expand()
-            .into()
+        items.push(
+            empty_state("edit-find-symbolic", crate::tr!("no-results-found"))
+                .description(crate::tr!("try-different-search"))
+                .into(),
+        );
     } else {
         let mut rows = Vec::new();
         collect_folder_rows(win_id, shown, 0, folder_state, active_path, &mut rows);
-        scroll(
-            Axis::Down,
-            column(rows).spacing(2.0).margin(Insets::xy(6.0, 6.0)),
-        )
-        .expand()
-        .into()
-    };
+        items.push(column(rows).spacing(2.0).margin(Insets::x(6.0)).into());
+    }
+    if folder_state.listing.truncated {
+        items.push(
+            label(crate::tr!("folder-truncated", count = folder::MAX_FILES))
+                .font(Font::SMALL)
+                .opacity(DIM)
+                .wrap()
+                .margin(Insets::xy(12.0, 6.0))
+                .into(),
+        );
+    }
 
-    let truncated_note: Option<View<Msg>> = folder_state.listing.truncated.then(|| {
-        label(crate::tr!("folder-truncated", count = folder::MAX_FILES))
-            .font(Font::SMALL)
-            .opacity(DIM)
-            .wrap()
-            .margin(Insets::xy(12.0, 6.0))
-            .into()
-    });
-
-    col![header, filter_entry, body, ..truncated_note]
-        .spacing(4.0)
-        .expand()
-        .into()
+    scroll(
+        Axis::Down,
+        column(items).spacing(4.0).margin(Insets {
+            bottom: 6.0,
+            ..Insets::default()
+        }),
+    )
+    .expand()
+    .into()
 }
 
 fn collect_folder_rows(
