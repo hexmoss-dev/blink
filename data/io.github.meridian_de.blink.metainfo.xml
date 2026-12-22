@@ -62,19 +62,19 @@
   </supports>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/meridian-de/blink/v0.9.0/data/screenshots/split-view.png</image>
+      <image>https://raw.githubusercontent.com/meridian-de/blink/v0.10.0/data/screenshots/split-view.png</image>
       <caption>Write Markdown beside a live rendered preview with alerts and task lists</caption>
       <caption xml:lang="ru">Пишите Markdown рядом с живым предпросмотром, уведомлениями и списками задач</caption>
       <caption xml:lang="uk">Пишіть Markdown поруч із живим переглядом, сповіщеннями та списками завдань</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/meridian-de/blink/v0.9.0/data/screenshots/preview-sidebar.png</image>
+      <image>https://raw.githubusercontent.com/meridian-de/blink/v0.10.0/data/screenshots/preview-sidebar.png</image>
       <caption>Browse a Markdown folder in the sidebar with typeset math in Preview mode</caption>
       <caption xml:lang="ru">Просматривайте папку Markdown на боковой панели с вёрсткой математики в режиме предпросмотра</caption>
       <caption xml:lang="uk">Переглядайте теку Markdown на бічній панелі з версткою математики в режимі перегляду</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/meridian-de/blink/v0.9.0/data/screenshots/find.png</image>
+      <image>https://raw.githubusercontent.com/meridian-de/blink/v0.10.0/data/screenshots/find.png</image>
       <caption>Search across Markdown source and rendered preview with live match counts</caption>
       <caption xml:lang="ru">Ищите по исходному тексту Markdown и предпросмотру со счётчиком совпадений</caption>
       <caption xml:lang="uk">Шукайте в початковому тексті Markdown і перегляді з лічильником збігів</caption>
