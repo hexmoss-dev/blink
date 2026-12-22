@@ -10,14 +10,14 @@
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-app_id := "io.github.meridian_de.blink"
+app_id := "org.hexmoss.Blink"
 crate := "blink"
 prefix := env("PREFIX", "/usr/local")
 destdir := env("DESTDIR", "")
 bindir := destdir + prefix + "/bin"
 datadir := destdir + prefix + "/share"
 release := "target/release"
-mime_types := `sed -n 's/^MimeType=//p' data/io.github.meridian_de.blink.desktop | tr ';' ' '`
+mime_types := `sed -n 's/^MimeType=//p' data/org.hexmoss.Blink.desktop | tr ';' ' '`
 # English is built in; each other language is read from the data folders.
 translations := `(ls locale/*/blink.ftl | grep -v /en-US/ || true) | paste -sd' ' -`
 

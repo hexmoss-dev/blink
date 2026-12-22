@@ -1,6 +1,6 @@
 # Contributing
 
-Report bugs and ideas on the [issue tracker](https://github.com/meridian-de/blink/issues); for security issues see [SECURITY.md](SECURITY.md).
+Report bugs and ideas on the [issue tracker](https://github.com/hexmoss-dev/blink/issues); for security issues see [SECURITY.md](SECURITY.md).
 
 Before submitting a change:
 

@@ -6,7 +6,7 @@ rust-version = "1.95"
 authors = ["sachesi <xsachesi@pm.me>"]
 description = "Markdown editor with a live preview for the Meridian desktop"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/meridian-de/blink"
+repository = "https://github.com/hexmoss-dev/blink"
 readme = "README.md"
 
 [[bin]]

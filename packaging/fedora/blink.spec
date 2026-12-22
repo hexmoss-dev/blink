@@ -1,4 +1,4 @@
-%global app_id io.github.meridian_de.blink
+%global app_id org.hexmoss.Blink
 # Line-table debuginfo preserves -debuginfo/-debugsource packages with half the link memory.
 %global rustflags_debuginfo 1
 
@@ -11,7 +11,7 @@ Summary:        Edit Markdown with a live preview
 # Own crate: GPL-3.0-or-later; bundled KaTeX math fonts: OFL-1.1.
 # Statically linked dependency breakdown is installed in LICENSE.dependencies.
 License:        (0BSD OR Apache-2.0 OR MIT) AND Apache-2.0 AND (Apache-2.0 OR Apache-2.0 WITH LLVM-exception OR MIT) AND (Apache-2.0 OR BSD-2-Clause OR MIT) AND (Apache-2.0 OR BSD-3-Clause) AND (Apache-2.0 OR GPL-2.0-only) AND (Apache-2.0 OR MIT) AND (Apache-2.0 OR MIT OR Zlib) AND BSD-2-Clause AND BSD-3-Clause AND GPL-3.0-or-later AND ISC AND MIT AND (MIT OR Unlicense) AND OFL-1.1 AND Unicode-3.0 AND Zlib
-URL:            https://github.com/meridian-de/blink
+URL:            https://github.com/hexmoss-dev/blink
 Source0:        %{url}/archive/refs/tags/v%{version}.tar.gz#/%{name}-%{version}.tar.gz
 # Offline vendored crate sources produced for each tagged release.
 Source1:        %{url}/releases/download/v%{version}/%{name}-%{version}-vendor.tar.xz
