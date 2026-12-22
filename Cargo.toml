@@ -1,6 +1,6 @@
 [package]
 name = "blink"
-version = "0.9.4"
+version = "0.10.0"
 edition = "2024"
 rust-version = "1.95"
 authors = ["sachesi <xsachesi@pm.me>"]

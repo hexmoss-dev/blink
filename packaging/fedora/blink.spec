@@ -4,7 +4,7 @@
 
 Name:           blink
 # The release workflow and Copr set Version to the tag they build.
-Version:        0.9.4
+Version:        0.10.0
 Release:        1%{?dist}
 Summary:        Edit Markdown with a live preview
 
@@ -104,6 +104,10 @@ test -x %{buildroot}%{_bindir}/blink
 %{_datadir}/icons/hicolor/symbolic/apps/%{app_id}-symbolic.svg
 
 %changelog
+* Tue Dec 22 2026 sachesi <xsachesi@pm.me> - 0.10.0-1
+- Release 0.10.0 against meridian-toolkit 0.7.0 crates
+- Adopt hairline split panes, flat inline find controls, and sculpted satin application icon
+
 * Fri Dec 18 2026 sachesi <xsachesi@pm.me> - 0.9.4-1
 - Release 0.9.4 against meridian-toolkit 0.6.1 crates
 - Use active toggle styling on search and Find buttons and aspect-fit scaling for preview images

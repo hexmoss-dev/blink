@@ -81,6 +81,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.10.0" date="2026-12-22">
+      <description>
+        <p>Split view adopts a hairline divider with a bottom active-pane indicator, inline find controls use flat buttons, the application icon uses sculpted satin styling, and Blink builds against meridian-toolkit 0.7.0.</p>
+        <p xml:lang="ru">Режим разделённого просмотра использует тонкий разделитель с нижним индикатором активной панели, встроенные элементы поиска оформлены плоскими кнопками, значок приложения выполнен в рельефном сатиновом стиле, а Blink собирается с meridian-toolkit 0.7.0.</p>
+        <p xml:lang="uk">Режим розділеного перегляду використовує тонкий роздільник із нижнім індикатором активної панелі, вбудовані елементи пошуку оформлено пласкими кнопками, піктограма програми виконана у скульптурному сатиновому стилі, а Blink збирається з meridian-toolkit 0.7.0.</p>
+      </description>
+    </release>
     <release version="0.9.4" date="2026-12-18">
       <description>
         <p>Narrow windows float the mode switcher at the bottom, active search and toolbar Find toggles show soft accent styling and toggled accessibility state, and preview images scale to narrow split panes via aspect-fit layout on meridian-toolkit 0.6.1.</p>
