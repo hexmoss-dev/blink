@@ -11,7 +11,7 @@ sudo dnf install blink
 ```
 
 Vendored source archives and checksums are attached to each
-[release](https://github.com/meridian-de/blink/releases).
+[release](https://github.com/hexmoss-dev/blink/releases).
 
 ## Build dependencies
 

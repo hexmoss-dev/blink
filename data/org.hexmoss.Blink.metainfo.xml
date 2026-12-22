@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.meridian_de.blink</id>
+  <id>org.hexmoss.Blink</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <name>Blink</name>
@@ -31,14 +31,15 @@
       <li xml:lang="uk">Повноекранний режим фокусування та експорт в окремий файл HTML або PDF</li>
     </ul>
   </description>
-  <launchable type="desktop-id">io.github.meridian_de.blink.desktop</launchable>
+  <launchable type="desktop-id">org.hexmoss.Blink.desktop</launchable>
   <replaces>
     <id>io.github.sachesi.blink</id>
+    <id>io.github.meridian_de.blink</id>
   </replaces>
-  <url type="homepage">https://github.com/meridian-de/blink</url>
-  <url type="bugtracker">https://github.com/meridian-de/blink/issues</url>
-  <url type="vcs-browser">https://github.com/meridian-de/blink</url>
-  <developer id="io.github.meridian_de">
+  <url type="homepage">https://github.com/hexmoss-dev/blink</url>
+  <url type="bugtracker">https://github.com/hexmoss-dev/blink/issues</url>
+  <url type="vcs-browser">https://github.com/hexmoss-dev/blink</url>
+  <developer id="org.hexmoss">
     <name>sachesi</name>
     <name xml:lang="ru">sachesi</name>
     <name xml:lang="uk">sachesi</name>
@@ -62,19 +63,19 @@
   </supports>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/meridian-de/blink/v0.10.0/data/screenshots/split-view.png</image>
+      <image>https://raw.githubusercontent.com/hexmoss-dev/blink/v0.10.0/data/screenshots/split-view.png</image>
       <caption>Write Markdown beside a live rendered preview with alerts and task lists</caption>
       <caption xml:lang="ru">Пишите Markdown рядом с живым предпросмотром, уведомлениями и списками задач</caption>
       <caption xml:lang="uk">Пишіть Markdown поруч із живим переглядом, сповіщеннями та списками завдань</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/meridian-de/blink/v0.10.0/data/screenshots/preview-sidebar.png</image>
+      <image>https://raw.githubusercontent.com/hexmoss-dev/blink/v0.10.0/data/screenshots/preview-sidebar.png</image>
       <caption>Browse a Markdown folder in the sidebar with typeset math in Preview mode</caption>
       <caption xml:lang="ru">Просматривайте папку Markdown на боковой панели с вёрсткой математики в режиме предпросмотра</caption>
       <caption xml:lang="uk">Переглядайте теку Markdown на бічній панелі з версткою математики в режимі перегляду</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/meridian-de/blink/v0.10.0/data/screenshots/find.png</image>
+      <image>https://raw.githubusercontent.com/hexmoss-dev/blink/v0.10.0/data/screenshots/find.png</image>
       <caption>Search across Markdown source and rendered preview with live match counts</caption>
       <caption xml:lang="ru">Ищите по исходному тексту Markdown и предпросмотру со счётчиком совпадений</caption>
       <caption xml:lang="uk">Шукайте в початковому тексті Markdown і перегляді з лічильником збігів</caption>

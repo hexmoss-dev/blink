@@ -48,8 +48,8 @@ fn main() -> ExitCode {
         .version(config::VERSION)
         .developer("sachesi")
         .license("GPL-3.0-or-later")
-        .website("https://github.com/meridian-de/blink")
-        .issues("https://github.com/meridian-de/blink/issues")
+        .website("https://github.com/hexmoss-dev/blink")
+        .issues("https://github.com/hexmoss-dev/blink/issues")
         .comments(tr!("app-summary"))
         .translators(translators);
 

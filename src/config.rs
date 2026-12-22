@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::conflict::write_text_atomically;
 
-pub const APP_ID: &str = "io.github.meridian_de.blink";
+pub const APP_ID: &str = "org.hexmoss.Blink";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Content column widths offered in menus and Preferences, in logical pixels.
