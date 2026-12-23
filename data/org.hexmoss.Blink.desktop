@@ -1,7 +1,7 @@
 [Desktop Entry]
-Name=Blink
-Name[ru]=Blink
-Name[uk]=Blink
+Name=Markdown Editor
+Name[ru]=Редактор Markdown
+Name[uk]=Редактор Markdown
 GenericName=Markdown Editor
 GenericName[ru]=Редактор Markdown
 GenericName[uk]=Редактор Markdown
@@ -13,8 +13,8 @@ Icon=org.hexmoss.Blink
 Terminal=false
 Type=Application
 Categories=Utility;TextEditor;
-Keywords=markdown;md;editor;text;preview;
-Keywords[ru]=markdown;md;editor;text;preview;редактор;текст;просмотр;предпросмотр;
-Keywords[uk]=markdown;md;editor;text;preview;редактор;текст;перегляд;
+Keywords=Blink;markdown;md;editor;text;preview;
+Keywords[ru]=Blink;markdown;md;editor;text;preview;редактор;текст;просмотр;предпросмотр;
+Keywords[uk]=Blink;markdown;md;editor;text;preview;редактор;текст;перегляд;
 StartupNotify=true
 MimeType=text/markdown;text/x-markdown;

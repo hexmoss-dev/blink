@@ -189,7 +189,7 @@ impl DocWindow {
             Some(tab) => crate::tr!("window-title", name = tab.title()),
             None => match &self.folder {
                 Some(folder) => crate::tr!("window-title", name = folder.name()),
-                None => String::from("Blink"),
+                None => crate::tr!("app-title"),
             },
         }
     }
