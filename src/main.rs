@@ -95,7 +95,7 @@ fn main() -> ExitCode {
     ];
 
     let exit = Program::new(config::APP_ID)
-        .name("Blink")
+        .name(tr!("app-title"))
         .size(settings.window_width, settings.window_height)
         .min_size(360, 294)
         .maximized(settings.window_maximized)

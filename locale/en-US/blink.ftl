@@ -1,7 +1,8 @@
 translator-credits = translator-credits
 app-summary = Edit Markdown with a live preview
-window-title = { $name } — Blink
-window-title-modified = • { $name } — Blink
+app-title = Markdown Editor
+window-title = { $name } — Markdown Editor
+window-title-modified = • { $name } — Markdown Editor
 untitled-document = Untitled Document
 untitled-filename = Untitled.md
 untitled-stem = Untitled

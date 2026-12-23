@@ -1,7 +1,8 @@
 translator-credits = sachesi <xsachesi@pm.me>
 app-summary = Редактируйте Markdown с живым предпросмотром
-window-title = { $name } — Blink
-window-title-modified = • { $name } — Blink
+app-title = Редактор Markdown
+window-title = { $name } — Редактор Markdown
+window-title-modified = • { $name } — Редактор Markdown
 untitled-document = Безымянный документ
 untitled-filename = Без названия.md
 untitled-stem = Без названия
