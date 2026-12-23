@@ -44,9 +44,7 @@ fn main() -> ExitCode {
     };
     let about = About::default()
         .icon(config::APP_ID)
-        .name("Blink")
         .version(config::VERSION)
-        .developer("sachesi")
         .license("GPL-3.0-or-later")
         .website("https://github.com/hexmoss-dev/blink")
         .issues("https://github.com/hexmoss-dev/blink/issues")
