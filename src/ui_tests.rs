@@ -1422,7 +1422,7 @@ fn narrow_view_switcher_floats_at_bottom_and_hides_in_focus_mode() {
     open_file(&mut driver, MAIN_WINDOW, path, false);
     assert!(driver.drawn_background_of_key("bottom-switcher").is_none());
 
-    driver.resize(420.0, 600.0);
+    driver.resize(360.0, 600.0);
     let bottom = driver
         .drawn_background_of_key("bottom-switcher")
         .expect("narrow view switcher should float at the bottom");
