@@ -26,7 +26,7 @@ use super::{DocWindow, FolderState, Msg, PendingClose};
 const SEARCH_FIELD_HEIGHT: f32 = 34.0;
 const SEARCH_FIELD_RADIUS: f32 = 10.0;
 const NARROW_SEARCH_WIDTH: f32 = 600.0;
-const NARROW_SPLIT_WIDTH: f32 = 640.0;
+pub(super) const NARROW_SPLIT_WIDTH: f32 = 640.0;
 const TOGGLE_PILL_MIN_WIDTH: f32 = 38.0;
 const DROP_HALO_INSET: f32 = 8.0;
 const DROP_HALO_SQUARE_RADIUS: f32 = 10.0;
@@ -60,6 +60,7 @@ pub(super) struct ActiveTabSnapshot {
     pub search: SearchState,
     pub cursor_line: usize,
     pub cursor_col: usize,
+    pub source_scrolled_past_top: bool,
     pub word_count: usize,
     pub char_count: usize,
     pub preview: Option<(Rc<PreviewDoc>, u64)>,
@@ -115,6 +116,7 @@ impl ActiveTabSnapshot {
             search: tab.search.clone(),
             cursor_line: tab.cursor_line,
             cursor_col: tab.cursor_col,
+            source_scrolled_past_top: tab.handle.scroll_offset().1 > 0.5,
             word_count,
             char_count,
             preview,
@@ -177,6 +179,37 @@ fn build_page_chrome(
     win: &WindowSnapshot,
     active_tab: Option<&ActiveTabSnapshot>,
     content: View<Msg>,
+    top_clearance: f32,
+    pinned: Option<View<Msg>>,
+) -> Page<Msg> {
+    let has_pinned = pinned.is_some();
+    let pinned_block = pinned.map(|view| {
+        view.margin(Insets {
+            top: top_clearance,
+            ..Insets::default()
+        })
+    });
+    let body: View<Msg> = col![..pinned_block, content.expand()].expand().into();
+    let mut page = attach_page_toolbar(
+        Page::new(body).under_toolbar().key("editor"),
+        win,
+        active_tab,
+    );
+    if has_pinned {
+        page = page.scrolled_past_top(false);
+    } else if win.view_mode == ViewMode::Split && win.page_width < NARROW_SPLIT_WIDTH {
+        page = page.scrolled_past_top(active_tab.is_some_and(|t| t.source_scrolled_past_top));
+    }
+    if let Some(tab) = active_tab {
+        page = page.title(tab.title.to_string());
+    }
+    page
+}
+
+fn attach_page_toolbar(
+    page: Page<Msg>,
+    win: &WindowSnapshot,
+    active_tab: Option<&ActiveTabSnapshot>,
 ) -> Page<Msg> {
     let win_id = win.id;
     let mode_switcher = view_switcher(
@@ -195,9 +228,7 @@ fn build_page_chrome(
     } else {
         ("view-fullscreen-symbolic", crate::tr!("focus-mode"))
     };
-    let mut page = Page::new(content)
-        .key("editor")
-        .middle(mode_switcher)
+    page.middle(mode_switcher)
         .leading(
             icon_button("document-open-symbolic", crate::tr!("open-document"))
                 .on_press(Msg::PromptOpenFile(win_id)),
@@ -219,27 +250,28 @@ fn build_page_chrome(
                 .key(("find-toggle", win_id)),
         )
         .action(icon_button(focus_icon, focus_tip).on_press(Msg::ToggleFocusMode(win_id)))
-        .toolbar_hidden(win.focus_mode);
-    if let Some(tab) = active_tab {
-        page = page.title(tab.title.to_string());
-    }
-    if let Some(pinned) = build_pinned_chrome(win, active_tab) {
-        page = page.pinned(pinned);
-    }
-    page
+        .toolbar_hidden(win.focus_mode)
 }
 
 fn build_body_inner(win: &WindowSnapshot, cx: &Context) -> Body<Msg> {
     let dark = cx.style().scheme == Scheme::Dark;
     let win_id = win.id;
     let active_tab = win.active.as_ref();
+    let top_clearance = if win.focus_mode {
+        0.0
+    } else {
+        meridian_toolkit::toolbar_height(cx.style().corner_scale)
+    };
+    let bottom_clearance = cx.bottom_clearance();
+    let pinned = build_pinned_chrome(win, active_tab);
+    let pane_top = if pinned.is_some() { 0.0 } else { top_clearance };
     let content = wrap_drop_target(
-        build_main_content(win, active_tab, dark),
+        build_main_content(win, active_tab, dark, pane_top, bottom_clearance),
         win_id,
         win.drop_hover,
         cx,
     );
-    let page = build_page_chrome(win, active_tab, content);
+    let page = build_page_chrome(win, active_tab, content, top_clearance, pinned);
     let active_path = active_tab.and_then(|t| t.path.as_deref());
     let mut body = match &win.folder {
         Some(folder_state) if !win.focus_mode => Body::sidebar(
@@ -684,18 +716,30 @@ fn build_main_content(
     win: &WindowSnapshot,
     active_tab: Option<&ActiveTabSnapshot>,
     dark_mode: bool,
+    top_inset: f32,
+    bottom_clearance: f32,
 ) -> View<Msg> {
     let Some(tab) = active_tab else {
         return empty_state("text-x-generic-symbolic", crate::tr!("no-document-open"))
             .description(crate::tr!("pick-file-sidebar"))
+            .margin(Insets {
+                top: top_inset,
+                bottom: bottom_clearance,
+                ..Insets::default()
+            })
             .expand()
             .into();
     };
 
+    let pane_bottom = if win.focus_mode {
+        bottom_clearance
+    } else {
+        0.0
+    };
     let pane: View<Msg> = match win.view_mode {
-        ViewMode::Source => build_source_pane(win, tab),
-        ViewMode::Preview => build_preview_pane(win, tab, dark_mode),
-        ViewMode::Split => build_split_panes(win, tab, dark_mode),
+        ViewMode::Source => build_source_pane(win, tab, top_inset, pane_bottom),
+        ViewMode::Preview => build_preview_pane(win, tab, dark_mode, top_inset, pane_bottom),
+        ViewMode::Split => build_split_panes(win, tab, dark_mode, top_inset, pane_bottom),
     };
 
     if win.focus_mode {
@@ -703,14 +747,29 @@ fn build_main_content(
     }
 
     let show_doc_title = win.tabs.len() == 1;
-    let status_bar = build_status_bar(tab, win.view_mode, show_doc_title, win.page_width);
+    let mut status_bar = build_status_bar(tab, win.view_mode, show_doc_title, win.page_width);
+    if bottom_clearance > 0.0 {
+        status_bar = status_bar.margin(Insets {
+            bottom: bottom_clearance,
+            ..Insets::default()
+        });
+    }
     col![pane.expand(), status_bar]
         .align(Align::Fill, Align::Fill)
         .expand()
         .into()
 }
 
-fn build_split_panes(win: &WindowSnapshot, tab: &ActiveTabSnapshot, dark_mode: bool) -> View<Msg> {
+fn build_split_panes(
+    win: &WindowSnapshot,
+    tab: &ActiveTabSnapshot,
+    dark_mode: bool,
+    top_inset: f32,
+    bottom_inset: f32,
+) -> View<Msg> {
+    let stacked = win.page_width < NARROW_SPLIT_WIDTH;
+    let source_bottom = if stacked { 0.0 } else { bottom_inset };
+    let preview_top = if stacked { 0.0 } else { top_inset };
     let active_bar = empty()
         .min_size(0.0, 2.0)
         .background(paint::ACCENT.opacity(0.65))
@@ -724,16 +783,34 @@ fn build_split_panes(win: &WindowSnapshot, tab: &ActiveTabSnapshot, dark_mode: b
         })
         .hidden_from_access()
         .key("active-pane-indicator");
-    let source = overlay![build_source_pane(win, tab).expand(), active_bar]
-        .expand()
-        .clip();
+    let source = overlay![
+        build_source_pane(win, tab, top_inset, source_bottom).expand(),
+        active_bar
+    ]
+    .expand()
+    .clip();
     #[cfg(test)]
     let source = source.on_placed(|placed| {
         LAST_SOURCE_PLACED.with(|c| c.set((placed.width, placed.height)));
         Msg::Noop
     });
-    let preview = build_preview_pane(win, tab, dark_mode).expand().clip();
-    let (panes, divider): (View<Msg>, View<Msg>) = if win.page_width < NARROW_SPLIT_WIDTH {
+    let preview = build_preview_pane(win, tab, dark_mode, preview_top, bottom_inset)
+        .expand()
+        .clip();
+    let (panes, divider) = split_pane_layout(stacked, source.into(), preview, top_inset);
+    overlay![panes, divider]
+        .align(Align::Fill, Align::Fill)
+        .expand()
+        .into()
+}
+
+fn split_pane_layout(
+    stacked: bool,
+    source: View<Msg>,
+    preview: View<Msg>,
+    top_inset: f32,
+) -> (View<Msg>, View<Msg>) {
+    if stacked {
         let panes = col![source, preview]
             .spacing(1.0)
             .homogeneous()
@@ -757,18 +834,23 @@ fn build_split_panes(win: &WindowSnapshot, tab: &ActiveTabSnapshot, dark_mode: b
         let divider = empty()
             .min_size(1.0, 0.0)
             .background(Paint::Foreground(style::LINE))
+            .margin(Insets {
+                top: top_inset,
+                ..Insets::default()
+            })
             .align(Align::Center, Align::Fill)
             .hidden_from_access()
             .key("split-divider");
         (panes, divider)
-    };
-    overlay![panes, divider]
-        .align(Align::Fill, Align::Fill)
-        .expand()
-        .into()
+    }
 }
 
-fn build_source_pane(win: &WindowSnapshot, tab: &ActiveTabSnapshot) -> View<Msg> {
+fn build_source_pane(
+    win: &WindowSnapshot,
+    tab: &ActiveTabSnapshot,
+    top_inset: f32,
+    bottom_inset: f32,
+) -> View<Msg> {
     let win_id = win.id;
     let tab_id = tab.id;
     let editor = code_editor(&tab.handle)
@@ -780,9 +862,11 @@ fn build_source_pane(win: &WindowSnapshot, tab: &ActiveTabSnapshot) -> View<Msg>
         .tab_width(win.settings.tab_width)
         .font_family(win.settings.optional_monospace_font().map(str::to_owned))
         .font_size(win.settings.editor_font_size())
+        .scroll_insets(top_inset, bottom_inset)
         .highlights(tab.search.source_matches.clone(), tab.search.source_active)
         .on_change(move |_| Msg::BufferChanged(win_id, tab_id))
         .on_cursor(move |_| Msg::CursorMoved(tab_id))
+        .on_scroll(move |_, y| Msg::SourceScrolled(win_id, tab_id, y > 0.5))
         .key(("editor", tab_id));
     #[cfg(test)]
     let editor = editor.on_placed(|placed| {
@@ -899,7 +983,13 @@ fn render_memoized_preview(data: &PreviewMemo) -> View<Msg> {
     view
 }
 
-fn build_preview_pane(win: &WindowSnapshot, tab: &ActiveTabSnapshot, dark_mode: bool) -> View<Msg> {
+fn build_preview_pane(
+    win: &WindowSnapshot,
+    tab: &ActiveTabSnapshot,
+    dark_mode: bool,
+    top_inset: f32,
+    bottom_inset: f32,
+) -> View<Msg> {
     let win_id = win.id;
     let tab_id = tab.id;
     let rendered = match &tab.preview {
@@ -923,7 +1013,9 @@ fn build_preview_pane(win: &WindowSnapshot, tab: &ActiveTabSnapshot, dark_mode: 
         ),
         None => empty(),
     };
-    let pane = scroll(Axis::Down, rendered).expand();
+    let pane = scroll(Axis::Down, rendered)
+        .scroll_insets(top_inset, bottom_inset)
+        .expand();
     #[cfg(test)]
     let pane = pane.on_placed(|placed| {
         LAST_PREVIEW_PLACED.with(|c| c.set((placed.width, placed.height)));

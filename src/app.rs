@@ -337,6 +337,7 @@ pub enum Msg {
     BufferChanged(u64, u64),
     FlushPreview(u64),
     CursorMoved(u64),
+    SourceScrolled(u64, u64, bool),
     FormatBold(u64),
     FormatItalic(u64),
     FormatLink(u64),
@@ -2123,6 +2124,30 @@ impl BlinkApp {
         true
     }
 
+    fn handle_source_scrolled(
+        &mut self,
+        win_id: u64,
+        tab_id: u64,
+        scrolled_past_top: bool,
+    ) -> bool {
+        let Some(win) = self.window_mut(win_id) else {
+            return false;
+        };
+        let stacked_split = win.view_mode == ViewMode::Split
+            && (if win.page_width > 0.0 {
+                win.page_width
+            } else {
+                win.width
+            }) < views::NARROW_SPLIT_WIDTH;
+        let is_active = win.active().is_some_and(|tab| tab.id == tab_id);
+        let Some(tab) = win.tabs.iter_mut().find(|tab| tab.id == tab_id) else {
+            return false;
+        };
+        let changed = tab.source_scrolled_past_top != scrolled_past_top;
+        tab.source_scrolled_past_top = scrolled_past_top;
+        changed && stacked_split && is_active
+    }
+
     fn copy_code_block(&mut self, win_id: u64, tab_id: u64, rich_id: usize) {
         let code = self.find_tab_mut(tab_id).and_then(|(_, tab)| {
             let doc = tab.cached_preview()?;
@@ -2145,6 +2170,13 @@ impl BlinkApp {
                     .find_tab_mut(tab_id)
                     .is_some_and(|(_, tab)| tab.sync_stats());
                 return Dispatch::Handled(changed);
+            }
+            Msg::SourceScrolled(win_id, tab_id, scrolled_past_top) => {
+                return Dispatch::Handled(self.handle_source_scrolled(
+                    win_id,
+                    tab_id,
+                    scrolled_past_top,
+                ));
             }
             Msg::FormatBold(win_id) => self.apply_format(win_id, "**", "**"),
             Msg::FormatItalic(win_id) => self.apply_format(win_id, "*", "*"),
