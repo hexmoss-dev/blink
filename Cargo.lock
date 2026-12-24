@@ -1463,18 +1463,18 @@ dependencies = [
 
 [[package]]
 name = "meridian-accent"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a4b7b3dc919afa668d1e17ef05408749d397ecc16754a50a4738f25faacbd86b"
+checksum = "a5cd4309b4657496f99ce7dd3baa276046b6be7a85758de53eb614961535500d"
 dependencies = [
  "meridian-config",
 ]
 
 [[package]]
 name = "meridian-canvas"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "87d0a1430c0bb1f3e90f3b25979ef119b3037a61e66c784e8a07a53bd7e67371"
+checksum = "8ccc8a73af41483d8f604a63e399d36a610cd2411c97f0953b38783217f247d5"
 dependencies = [
  "foldhash",
  "meridian-motion",
@@ -1483,9 +1483,9 @@ dependencies = [
 
 [[package]]
 name = "meridian-config"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7207538266533b5a3df4f99ac7b642a7908f45cf30304ecf65eecbde1ae0c5ac"
+checksum = "4676dd804320e8461637ebb8d925d92f797b3069b62cbf3b3415b9bf08e2a3c0"
 dependencies = [
  "meridian-config-derive",
  "meridian-dirs",
@@ -1500,9 +1500,9 @@ dependencies = [
 
 [[package]]
 name = "meridian-config-derive"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "400079ef87cd03521fe6e93c2d6541deb8a500c3483003d2e0eff6ed51cdc7f6"
+checksum = "b20276fd1d212e7fbf76aa0960cabd395eb1c54273834727909ee966e00bad24"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -1512,9 +1512,9 @@ dependencies = [
 
 [[package]]
 name = "meridian-desktop"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "61f6a18cf49e007720993b54ee722373411472cba11b3c12a171870d94086173"
+checksum = "602e7346d236c837a5dc788b029254101cb293688b45bf5d2d6c5d577f8f1356"
 dependencies = [
  "libc",
  "meridian-dirs",
@@ -1528,24 +1528,24 @@ dependencies = [
 
 [[package]]
 name = "meridian-device"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0f98ee830e6620d1448cb5657d10f7b779b59e61a83fa9585dc7f3533d5dc8f8"
+checksum = "416543b7101c081c9167ca59f159c040e2771ddbee85a2cba9ac8fa2f7112077"
 dependencies = [
  "meridian-config",
 ]
 
 [[package]]
 name = "meridian-dirs"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "40789f42489e125a2a53bb522a1e1ab27420eacd13cfb08db46f9365f02e68e1"
+checksum = "271b54961ceb10cf3aa97429350cbb55919e2164e5168561f6821814d235b517"
 
 [[package]]
 name = "meridian-files"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fcff35f57a556dca1f4641508d14ba1b036ba6fb92d61b097e3929150228946a"
+checksum = "ccdbc6fd509cc4b9636df8c08796d914a50debf60f3030cffddba04a0b43cd6b"
 dependencies = [
  "async-io",
  "jiff",
@@ -1559,9 +1559,9 @@ dependencies = [
 
 [[package]]
 name = "meridian-i18n"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d10fb516703b0f00c4f3338808d59bcd6db251a1f68d359b21621f74f856e448"
+checksum = "bd842196b5c72bb74459d45a29a0a6c6d2a836f90af9f91d39899939e73195c6"
 dependencies = [
  "fluent-bundle",
  "meridian-dirs",
@@ -1571,18 +1571,18 @@ dependencies = [
 
 [[package]]
 name = "meridian-icons"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "064308712427993589855c4344b0e87e288d37f3a310fd6859d20c54a776f205"
+checksum = "c4a496bfb2d7fac27a7adfad65c85bb5e7f7999e8ad128e1fd9d5cc481d67953"
 dependencies = [
  "meridian-dirs",
 ]
 
 [[package]]
 name = "meridian-loop"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2404442b0485c90e87ddc5562904448e5ad83425ec326a40d0edf539ce33e292"
+checksum = "8c218ec2fb7a3c2462f4cff9a045600238a08abe2f262d059b303fd58b97d89b"
 dependencies = [
  "async-channel",
  "async-io",
@@ -1600,15 +1600,15 @@ dependencies = [
 
 [[package]]
 name = "meridian-motion"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d82e6ec74b3975eaea4a3ebc46fff75d8534833af17ff153637169a4365a64c"
+checksum = "be4bc467f56d2e2e3d7569d2ce871d9415736a55e67a6e1d01cf6f86d0afc955"
 
 [[package]]
 name = "meridian-picture"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b9ea81403b6777d31a7f750419da05e36d599fddadc20255be4972ece9b1c97"
+checksum = "8dea73dc2a0867844b7217b2151a20b0731fa18d634647aa240dfa2720e356f2"
 dependencies = [
  "async-channel",
  "async-process",
@@ -1619,9 +1619,9 @@ dependencies = [
 
 [[package]]
 name = "meridian-protocols"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a85c68e1f581ba91ba2ebef7c5c10bbee92b7033c8adffc4bf462086377a2e4"
+checksum = "e10aa6f4b7e06927d19e5e51e086aeb7dbbc23e278740bd83127a3f4edbe6c64"
 dependencies = [
  "bitflags",
  "wayland-client",
@@ -1632,9 +1632,9 @@ dependencies = [
 
 [[package]]
 name = "meridian-renderer"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "adcc059e94acb5f5dbdf5443f4f9dc154b1121a73c21f53a348d45a16869c822"
+checksum = "69dabdf9c7425ec89879d1c5b4835bd85be67f23f8df73b099289a0bdc3f2bbb"
 dependencies = [
  "drm-fourcc",
  "foldhash",
@@ -1655,9 +1655,9 @@ dependencies = [
 
 [[package]]
 name = "meridian-style"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72367e2fc065787bc96e8f23205a64965e863dafbe7e7914c64be1e43f493c5c"
+checksum = "92c817a199932145dd8d1e28a29c55ae6e6ee070762f8f2934fb176179840609"
 dependencies = [
  "futures-util",
  "meridian-accent",
@@ -1670,9 +1670,9 @@ dependencies = [
 
 [[package]]
 name = "meridian-text"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c95369eb1d8c228da954d1568748090ead6974e746c61fe55a69c4fac073bbfa"
+checksum = "e17519d34aea59d6f48ecae1477d63ec94ab155d338d7088173f6e9bf22dbc08"
 dependencies = [
  "parley",
  "skrifa",
@@ -1680,9 +1680,9 @@ dependencies = [
 
 [[package]]
 name = "meridian-toolkit"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "718c15c67c543d90a88f8378af3cee44bfedd404d731271a30183a653c710b2a"
+checksum = "2281ba61c26a425c744be54a21ae06b7bba55bd3d0b0ead070a0a47a90342bcc"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -1721,9 +1721,9 @@ dependencies = [
 
 [[package]]
 name = "meridian-vulkan"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "071ff369b92d4ba177431c406640a348ea87774a6da8d37e0015119b9b98fa64"
+checksum = "8cdb31e3fbc49b3a97ad7e99f435c5ac8a985e8716e8e4edbe6293d7de486046"
 dependencies = [
  "ash",
  "rustix",
