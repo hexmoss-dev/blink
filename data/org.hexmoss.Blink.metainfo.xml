@@ -82,6 +82,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.11.0" date="2026-12-24">
+      <description>
+        <p>Markdown Editor switches to org.hexmoss.Blink, shows the localized Markdown Editor name in the desktop entry, fallback window title, and About dialog, and builds against meridian-toolkit 0.8.1 with fit-driven toolbar relocation.</p>
+        <p xml:lang="uk">Редактор Markdown перейшов на org.hexmoss.Blink, показує локалізовану назву «Редактор Markdown» у файлі запуску, запасному заголовку вікна й вікні «Про програму» та збирається з meridian-toolkit 0.8.1.</p>
+        <p xml:lang="ru">Редактор Markdown перешёл на org.hexmoss.Blink, показывает локализованное название «Редактор Markdown» в файле запуска, запасном заголовке окна и окне «О приложении» и собирается с meridian-toolkit 0.8.1.</p>
+      </description>
+    </release>
     <release version="0.10.0" date="2026-12-22">
       <description>
         <p>Split view adopts a hairline divider with a bottom active-pane indicator, inline find controls use flat buttons, the application icon uses sculpted satin styling, and Blink builds against meridian-toolkit 0.7.0.</p>
