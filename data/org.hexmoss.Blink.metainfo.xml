@@ -82,6 +82,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.11.1" date="2026-12-24">
+      <description>
+        <p>The source editor and Markdown preview scroll beneath the floating toolbar, the folder filter stays pinned at the top of the sidebar without collapsing its width while filtering, and Markdown Editor builds against meridian-toolkit 0.8.2.</p>
+        <p xml:lang="uk">Редактор коду й попередній перегляд Markdown прокручуються під плаваючою панеллю інструментів, фільтр тек залишається закріпленим угорі бічної панелі без звуження її ширини під час фільтрації, а Редактор Markdown збирається з meridian-toolkit 0.8.2.</p>
+        <p xml:lang="ru">Редактор исходного текста и предпросмотр Markdown прокручиваются под плавающей панелью инструментов, фильтр папок закреплён вверху боковой панели и не сужает её во время фильтрации, а Редактор Markdown собирается с meridian-toolkit 0.8.2.</p>
+      </description>
+    </release>
     <release version="0.11.0" date="2026-12-24">
       <description>
         <p>Markdown Editor switches to org.hexmoss.Blink, shows the localized Markdown Editor name in the desktop entry, fallback window title, and About dialog, and builds against meridian-toolkit 0.8.1 with fit-driven toolbar relocation.</p>
