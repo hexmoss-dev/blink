@@ -4,7 +4,7 @@
 
 Name:           blink
 # The release workflow and Copr set Version to the tag they build.
-Version:        0.10.0
+Version:        0.11.0
 Release:        1%{?dist}
 Summary:        Edit Markdown with a live preview
 
@@ -104,6 +104,10 @@ test -x %{buildroot}%{_bindir}/blink
 %{_datadir}/icons/hicolor/symbolic/apps/%{app_id}-symbolic.svg
 
 %changelog
+* Thu Dec 24 2026 sachesi <xsachesi@pm.me> - 0.11.0-1
+- Switch application ID to org.hexmoss.Blink and show the localized Markdown Editor name
+- Build against meridian-toolkit, meridian-desktop, meridian-loop, and meridian-i18n 0.8.1
+
 * Tue Dec 22 2026 sachesi <xsachesi@pm.me> - 0.10.0-1
 - Release 0.10.0 against meridian-toolkit 0.7.0 crates
 - Adopt hairline split panes, flat inline find controls, and sculpted satin application icon
