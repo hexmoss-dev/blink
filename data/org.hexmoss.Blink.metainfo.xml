@@ -82,6 +82,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.11.2" date="2026-12-24">
+      <description>
+        <p>Markdown Editor builds against meridian-toolkit 0.8.3 with unified adaptive glass surfaces and default 25% surface accent tinting.</p>
+        <p xml:lang="uk">Редактор Markdown збирається з meridian-toolkit 0.8.3 з уніфікованими адаптивними скляними поверхнями та стандартним 25% акцентним тонуванням поверхонь.</p>
+        <p xml:lang="ru">Редактор Markdown собирается с meridian-toolkit 0.8.3 с унифицированными адаптивными стеклянными поверхностями и стандартным 25% акцентным тонированием поверхностей.</p>
+      </description>
+    </release>
     <release version="0.11.1" date="2026-12-24">
       <description>
         <p>The source editor and Markdown preview scroll beneath the floating toolbar, the folder filter stays pinned at the top of the sidebar without collapsing its width while filtering, and Markdown Editor builds against meridian-toolkit 0.8.2.</p>
