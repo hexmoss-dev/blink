@@ -1548,3 +1548,107 @@ fn preview_image_scales_to_narrow_split_pane_via_aspect_fit() {
 
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn editor_and_preview_scroll_under_floating_toolbar() {
+    let (mut driver, dir) = new_driver("under-toolbar-scroll");
+    let path = dir.join("long.md");
+    let mut content = String::new();
+    for idx in 1..=80 {
+        use std::fmt::Write as _;
+        let _ = write!(content, "Paragraph {idx} with enough text to scroll.\n\n");
+    }
+    fs::write(&path, &content).unwrap();
+    open_file(&mut driver, MAIN_WINDOW, path, false);
+    driver.resize(900.0, 480.0);
+
+    assert!(
+        driver
+            .drawn_background_of_key("scrolled-header-band")
+            .is_none(),
+        "unscrolled preview must not mount scrolled-header-band"
+    );
+    driver.scroll(160.0);
+    assert!(
+        driver
+            .drawn_background_of_key("scrolled-header-band")
+            .is_some(),
+        "scrolled preview under_toolbar must mount frosted scrolled-header-band"
+    );
+
+    driver.send(Msg::SetViewMode(MAIN_WINDOW, ViewMode::Source));
+    assert!(
+        driver
+            .drawn_background_of_key("scrolled-header-band")
+            .is_none(),
+        "unscrolled source editor must not mount scrolled-header-band"
+    );
+    driver.scroll(160.0);
+    assert!(
+        driver
+            .drawn_background_of_key("scrolled-header-band")
+            .is_some(),
+        "scrolled source editor under_toolbar must mount frosted scrolled-header-band"
+    );
+
+    driver.shortcut("<Control>f");
+    assert!(
+        driver
+            .drawn_background_of_key("scrolled-header-band")
+            .is_none(),
+        "opening pinned search bar must suppress toolbar scrolled-header-band"
+    );
+    driver.send(Msg::CloseSearch(MAIN_WINDOW));
+    assert!(
+        driver
+            .drawn_background_of_key("scrolled-header-band")
+            .is_some(),
+        "closing search bar must restore scrolled-header-band while scrolled"
+    );
+
+    // Narrow stacked split mode drives scrolled-header-band from the top source pane only.
+    driver.send(Msg::SetViewMode(MAIN_WINDOW, ViewMode::Split));
+    driver.resize(520.0, 600.0);
+    driver.scroll(-400.0);
+    assert!(
+        driver
+            .drawn_background_of_key("scrolled-header-band")
+            .is_none(),
+        "unscrolled top source pane in stacked split must not mount header band"
+    );
+    driver.scroll_in("Paragraph 1 with enough text to scroll.", 200.0);
+    assert!(
+        driver
+            .drawn_background_of_key("scrolled-header-band")
+            .is_none(),
+        "scrolling bottom preview pane in stacked split must not mount top header band"
+    );
+    driver.scroll(160.0);
+    assert!(
+        driver
+            .drawn_background_of_key("scrolled-header-band")
+            .is_some(),
+        "scrolling top source pane in stacked split must mount top header band"
+    );
+
+    // Multi-tab pinned tab bar suppresses toolbar scrolled-header-band.
+    driver.send(Msg::NewTab(MAIN_WINDOW));
+    driver.send(Msg::SelectTab(MAIN_WINDOW, 0));
+    assert!(
+        driver
+            .drawn_background_of_key("scrolled-header-band")
+            .is_none(),
+        "pinned tab bar must suppress toolbar scrolled-header-band"
+    );
+
+    // Focus mode hides the toolbar and its scrolled-header-band.
+    driver.send(Msg::ToggleFocusMode(MAIN_WINDOW));
+    assert!(
+        driver
+            .drawn_background_of_key("scrolled-header-band")
+            .is_none(),
+        "focus mode must hide toolbar scrolled-header-band"
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
