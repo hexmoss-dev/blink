@@ -168,6 +168,28 @@ fn folder_sidebar_lists_filters_and_opens_markdown_files() {
     assert!(driver.shows("guide.md"));
     assert!(!driver.shows("ignored.txt"));
 
+    let width_before = driver
+        .drawn_background_of_key("sidebar-search")
+        .expect("pinned sidebar search pill drawn")
+        .rect
+        .width;
+
+    driver.send(Msg::FolderSearchChanged(
+        MAIN_WINDOW,
+        "zzzz-none".to_owned(),
+    ));
+    assert!(!driver.shows("README.md"));
+    driver.send(Msg::FolderSearchChanged(MAIN_WINDOW, String::new()));
+    let width_after = driver
+        .drawn_background_of_key("sidebar-search")
+        .expect("pinned sidebar search pill drawn after clearing filter")
+        .rect
+        .width;
+    assert!(
+        (width_after - width_before).abs() < 1.0,
+        "clearing folder filter must preserve sidebar width (before={width_before}, after={width_after})"
+    );
+
     driver.send(Msg::FolderSearchChanged(MAIN_WINDOW, "guide".to_owned()));
     assert!(driver.shows("guide.md"));
     assert!(!driver.shows("README.md"));

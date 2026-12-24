@@ -246,6 +246,7 @@ fn build_body_inner(win: &WindowSnapshot, cx: &Context) -> Body<Msg> {
             build_folder_sidebar(win_id, folder_state, active_path),
             page,
         )
+        .sidebar_search(build_folder_search(win_id, &folder_state.search))
         .sidebar_open(win.sidebar_open, Msg::ToggleSidebar(win_id))
         .sidebar_width(210.0, 300.0),
         _ => Body::page(page),
@@ -996,6 +997,14 @@ fn build_status_bar(
     .into()
 }
 
+fn build_folder_search(win_id: u64, query: &str) -> View<Msg> {
+    search_entry(query, crate::tr!("search-files"), move |query| {
+        Msg::FolderSearchChanged(win_id, query)
+    })
+    .key(("folder-search", win_id))
+    .into()
+}
+
 fn build_folder_sidebar(
     win_id: u64,
     folder_state: &FolderState,
@@ -1007,16 +1016,8 @@ fn build_folder_sidebar(
         .align(Align::Start, Align::Center)
         .margin(Insets::xy(12.0, 8.0));
 
-    let filter_entry = search_entry(
-        &folder_state.search,
-        crate::tr!("search-files"),
-        move |query| Msg::FolderSearchChanged(win_id, query),
-    )
-    .margin(Insets::x(8.0))
-    .key(("folder-search", win_id));
-
     let shown = folder_state.shown_entries();
-    let mut items: Vec<View<Msg>> = vec![header.into(), filter_entry.into()];
+    let mut items: Vec<View<Msg>> = vec![header.into()];
     if folder_state.listing.entries.is_empty() {
         items.push(
             empty_state("folder-symbolic", crate::tr!("no-markdown-files"))
