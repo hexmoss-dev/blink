@@ -4,7 +4,7 @@
 
 Name:           blink
 # The release workflow and Copr set Version to the tag they build.
-Version:        0.11.1
+Version:        0.11.2
 Release:        1%{?dist}
 Summary:        Edit Markdown with a live preview
 
@@ -104,6 +104,9 @@ test -x %{buildroot}%{_bindir}/blink
 %{_datadir}/icons/hicolor/symbolic/apps/%{app_id}-symbolic.svg
 
 %changelog
+* Thu Dec 24 2026 sachesi <xsachesi@pm.me> - 0.11.2-1
+- Build against meridian-toolkit, meridian-desktop, meridian-loop, and meridian-i18n 0.8.3
+
 * Thu Dec 24 2026 sachesi <xsachesi@pm.me> - 0.11.1-1
 - Scroll source editor and Markdown preview beneath the floating toolbar
 - Pin the folder filter at the top of the sidebar and preserve sidebar width while filtering
