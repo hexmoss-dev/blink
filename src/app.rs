@@ -8,8 +8,8 @@ pub(crate) use views::{last_content_column_widths, last_split_pane_sizes, previe
 
 use std::{
     cell::Cell,
-    collections::{HashMap, HashSet},
-    fs,
+    collections::{HashMap, HashSet, VecDeque},
+    fmt, fs,
     path::{Path, PathBuf},
     rc::Rc,
     time::Duration,
@@ -116,6 +116,7 @@ pub struct DocWindow {
     pub sidebar_open: bool,
     pub focus_mode: bool,
     pub was_fullscreen: bool,
+    pub suspended: bool,
     pub drop_hover: bool,
     pub content_width: i32,
     pub width: f32,
@@ -142,6 +143,7 @@ impl DocWindow {
             sidebar_open: false,
             focus_mode: false,
             was_fullscreen: false,
+            suspended: false,
             drop_hover: false,
             content_width,
             width,
@@ -324,14 +326,14 @@ pub enum Msg {
     PollFingerprints,
     FingerprintsPolled(Vec<(u64, DiskConflict)>),
     FlushSettingsSave,
-    SettingsSaved(Result<(), String>),
+    SettingsSaved(Result<(), SettingsSaveError>),
 
     // Exports
     PromptExportHtml(u64),
     PromptExportPdf(u64),
     ExportHtmlChosen(u64, u64, PathBuf),
     ExportPdfChosen(u64, u64, PathBuf),
-    ExportFinished(u64, Result<String, String>),
+    ExportFinished(u64, Result<String, ExportError>),
 
     // Editor & preview interactions
     BufferChanged(u64, u64),
@@ -398,6 +400,37 @@ pub enum FileOpenError {
     Io(String),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SettingsSaveError {
+    Io(String),
+}
+
+impl fmt::Display for SettingsSaveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(reason) => f.write_str(reason),
+        }
+    }
+}
+
+impl std::error::Error for SettingsSaveError {}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExportError {
+    PdfRender(String),
+    Write(String),
+}
+
+impl fmt::Display for ExportError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::PdfRender(reason) | Self::Write(reason) => f.write_str(reason),
+        }
+    }
+}
+
+impl std::error::Error for ExportError {}
+
 #[derive(Clone, Debug)]
 pub enum AutosaveResult {
     Saved(Option<FileFingerprint>),
@@ -428,7 +461,7 @@ pub struct BlinkApp {
     pub pending_close: Option<PendingClose>,
     pending_after_save: Option<(u64, bool, PendingAfterSave)>,
     pub tab_drag: Option<TabDrag>,
-    pub recovery_queue: Vec<BackupRecord>,
+    pub recovery_queue: VecDeque<BackupRecord>,
     autosave_timers: HashMap<u64, Timer>,
     backup_timers: HashMap<u64, Timer>,
     preview_timers: HashMap<u64, Timer>,
@@ -436,6 +469,7 @@ pub struct BlinkApp {
     pending_io: usize,
     last_dark_mode: Cell<bool>,
     persist_settings: bool,
+    fingerprint_poll_interval: Option<Duration>,
     backups_dir: PathBuf,
 }
 
@@ -443,19 +477,26 @@ impl BlinkApp {
     pub fn new(sender: Sender<Msg>) -> Self {
         let settings = Settings::load();
         let backups_dir = backup::backups_dir();
-        let recovery_queue = discover_orphan_backups(&backups_dir, &backup::locks_dir());
+        let recovery_queue =
+            VecDeque::from(discover_orphan_backups(&backups_dir, &backup::locks_dir()));
         Self::build(sender, settings, recovery_queue, true, backups_dir)
     }
 
     #[cfg(test)]
     pub fn new_for_test(sender: Sender<Msg>, backups_dir: PathBuf) -> Self {
-        Self::build(sender, Settings::default(), Vec::new(), false, backups_dir)
+        Self::build(
+            sender,
+            Settings::default(),
+            VecDeque::new(),
+            false,
+            backups_dir,
+        )
     }
 
     fn build(
         sender: Sender<Msg>,
         settings: Settings,
-        recovery_queue: Vec<BackupRecord>,
+        recovery_queue: VecDeque<BackupRecord>,
         persist_settings: bool,
         backups_dir: PathBuf,
     ) -> Self {
@@ -492,8 +533,15 @@ impl BlinkApp {
             pending_io: 0,
             last_dark_mode: Cell::new(false),
             persist_settings,
+            fingerprint_poll_interval: persist_settings.then_some(FINGERPRINT_POLL),
             backups_dir,
         }
+    }
+
+    #[cfg(test)]
+    pub fn with_fingerprint_poll_interval(mut self, interval: Duration) -> Self {
+        self.fingerprint_poll_interval = Some(interval);
+        self
     }
 
     #[cfg(test)]
@@ -612,7 +660,11 @@ impl BlinkApp {
         let snapshot = (*self.settings).clone();
         self.sender
             .spawn_blocking(move || {
-                Msg::SettingsSaved(snapshot.save().map_err(|err| err.to_string()))
+                Msg::SettingsSaved(
+                    snapshot
+                        .save()
+                        .map_err(|err| SettingsSaveError::Io(err.to_string())),
+                )
             })
             .detach();
     }
@@ -1680,14 +1732,15 @@ impl BlinkApp {
                 };
                 let write_res = if is_pdf {
                     pdf::render_pdf(&text, &options)
-                        .map_err(|err| err.to_string())
+                        .map_err(|err| ExportError::PdfRender(err.to_string()))
                         .and_then(|bytes| {
                             conflict::write_text_atomically(&dest, bytes)
-                                .map_err(|err| err.to_string())
+                                .map_err(|err| ExportError::Write(err.to_string()))
                         })
                 } else {
                     let html = export::render_html(&text, &options);
-                    conflict::write_text_atomically(&dest, html).map_err(|err| err.to_string())
+                    conflict::write_text_atomically(&dest, html)
+                        .map_err(|err| ExportError::Write(err.to_string()))
                 };
                 Msg::ExportFinished(win_id, write_res.map(|()| out_name))
             })
@@ -1846,22 +1899,34 @@ impl BlinkApp {
         }
     }
 
-    fn poll_fingerprints(&mut self) {
-        let targets: Vec<(u64, PathBuf, FileFingerprint)> = self
-            .main_window_open
-            .then_some(&self.main_window)
+    fn collect_fingerprint_targets<'a>(
+        windows: impl IntoIterator<Item = &'a DocWindow>,
+    ) -> Vec<(u64, PathBuf, FileFingerprint)> {
+        windows
             .into_iter()
-            .chain(self.extra_windows.iter())
+            .filter(|win| !win.suspended)
             .flat_map(|win| win.tabs.iter())
             .filter_map(|tab| {
                 if tab.disk_conflict.is_some() {
                     return None;
                 }
-                let path = tab.path.clone()?;
-                let expected = tab.fingerprint?;
-                Some((tab.id, path, expected))
+                Some((tab.id, tab.path.clone()?, tab.fingerprint?))
             })
-            .collect();
+            .collect()
+    }
+
+    fn poll_fingerprints(&mut self) {
+        let targets = Self::collect_fingerprint_targets(
+            self.main_window_open
+                .then_some(&self.main_window)
+                .into_iter()
+                .chain(self.extra_windows.iter()),
+        );
+        self.spawn_fingerprint_poll(targets);
+    }
+
+    fn poll_window_fingerprints(&mut self, win_id: u64) {
+        let targets = Self::collect_fingerprint_targets(self.window(win_id));
         self.spawn_fingerprint_poll(targets);
     }
 
@@ -2022,10 +2087,9 @@ impl BlinkApp {
     }
 
     fn restore_next_recovery(&mut self) {
-        if self.recovery_queue.is_empty() {
+        let Some(record) = self.recovery_queue.pop_front() else {
             return;
-        }
-        let record = self.recovery_queue.remove(0);
+        };
         match backup::read_content(&self.backups_dir, &record.backup_id) {
             Ok(content) => {
                 let tab_id = self.alloc_tab_id();
@@ -2061,17 +2125,14 @@ impl BlinkApp {
     }
 
     fn discard_next_recovery(&mut self) {
-        if self.recovery_queue.is_empty() {
+        let Some(record) = self.recovery_queue.pop_front() else {
             return;
-        }
-        let record = self.recovery_queue.remove(0);
+        };
         backup::delete_backup(&self.backups_dir, &record.backup_id);
     }
 
     fn defer_next_recovery(&mut self) {
-        if !self.recovery_queue.is_empty() {
-            self.recovery_queue.remove(0);
-        }
+        let _ = self.recovery_queue.pop_front();
     }
 
     fn handle_buffer_changed(&mut self, win_id: u64, tab_id: u64) {
@@ -2561,7 +2622,11 @@ impl BlinkApp {
             self.active_window = win_id;
         }
         let mut needs_redraw = false;
+        let mut resumed = false;
         if let Some(win) = self.window_mut(win_id) {
+            let was_suspended = win.suspended;
+            win.suspended = geom.state.suspended;
+            resumed = was_suspended && !geom.state.suspended;
             if geom.width > 0.0 && (win.width - geom.width).abs() > 0.5 {
                 win.width = geom.width;
                 needs_redraw = true;
@@ -2575,6 +2640,9 @@ impl BlinkApp {
                     needs_redraw = true;
                 }
             }
+        }
+        if resumed {
+            self.poll_window_fingerprints(win_id);
         }
         if win_id != MAIN_WINDOW && self.main_window_open {
             return needs_redraw;
@@ -2858,7 +2926,10 @@ impl BlinkApp {
                     Ok(name) => self.toast_win(win_id, crate::tr!("exported-file", name = name)),
                     Err(err) => {
                         tracing::warn!("export failed: {err}");
-                        self.toast_win(win_id, crate::tr!("error-export", reason = err));
+                        self.toast_win(
+                            win_id,
+                            crate::tr!("error-export", reason = err.to_string()),
+                        );
                     }
                 }
                 return false;
@@ -2929,7 +3000,7 @@ impl BlinkApp {
             if pending.win_id() == win_id {
                 overlays.push(views::WindowOverlay::Unsaved(pending.clone()));
             }
-        } else if let Some(record) = self.recovery_queue.first()
+        } else if let Some(record) = self.recovery_queue.front()
             && self.target_window() == Some(win_id)
         {
             overlays.push(views::WindowOverlay::Recovery(record.clone()));
@@ -3001,17 +3072,19 @@ impl App for BlinkApp {
             .collect()
     }
 
-    fn subscriptions(&self, _cx: &Context) -> Vec<Subscription<Msg>> {
-        if !self.persist_settings {
+    fn subscriptions(&self, cx: &Context) -> Vec<Subscription<Msg>> {
+        let Some(interval) = self.fingerprint_poll_interval else {
             return Vec::new();
-        }
-        let main = self.main_window_open.then_some(&self.main_window);
+        };
+        let main = self
+            .main_window_open
+            .then_some((&self.main_window, cx.suspended()));
         let has_backed_file = main
             .into_iter()
-            .chain(self.extra_windows.iter())
-            .any(|win| win.tabs.iter().any(|tab| tab.path.is_some()));
+            .chain(self.extra_windows.iter().map(|win| (win, win.suspended)))
+            .any(|(win, suspended)| !suspended && win.tabs.iter().any(|tab| tab.path.is_some()));
         if has_backed_file {
-            vec![subscription::every(FINGERPRINT_POLL).map(|_| Msg::PollFingerprints)]
+            vec![subscription::every(interval).map(|_| Msg::PollFingerprints)]
         } else {
             Vec::new()
         }
