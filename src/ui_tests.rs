@@ -10,7 +10,10 @@ use std::{
 use meridian_toolkit::{App, CodePos, DragPhase, OpenTarget, WindowState, testing::AppDriver};
 
 use crate::{
-    app::{AutosaveResult, BlinkApp, ExportError, MAIN_WINDOW, Msg, SettingsSaveError},
+    app::{
+        BlinkApp, MAIN_WINDOW,
+        message::{AutosaveResult, ExportError, Msg, SettingsSaveError},
+    },
     conflict::FileFingerprint,
     doc::{DiskConflict, ViewMode},
     markdown,
@@ -631,7 +634,7 @@ fn cached_preview_and_subtitles_skip_work_on_cursor_moves() {
             tab.stats_lines_scanned(),
         )
     });
-    let initial_renders = crate::app::preview_render_count();
+    let initial_renders = crate::app::views::panes::preview_render_count();
     assert_eq!(initial_compiles, 1);
 
     for col in 1..6 {
@@ -654,7 +657,10 @@ fn cached_preview_and_subtitles_skip_work_on_cursor_moves() {
     assert_eq!(scans - initial_scans, 0);
     assert_eq!(compiles, initial_compiles);
     assert_eq!(subtitles, initial_subtitles);
-    assert_eq!(crate::app::preview_render_count(), initial_renders);
+    assert_eq!(
+        crate::app::views::panes::preview_render_count(),
+        initial_renders
+    );
 
     let _ = fs::remove_dir_all(dir);
 }
@@ -674,7 +680,7 @@ fn incremental_stats_scans_only_edited_lines_and_copies_code() {
             tab.stats_lines_scanned(),
         )
     });
-    let initial_renders = crate::app::preview_render_count();
+    let initial_renders = crate::app::views::panes::preview_render_count();
 
     driver.with(|app| {
         let tab = app.main_window.active().unwrap();
@@ -696,7 +702,10 @@ fn incremental_stats_scans_only_edited_lines_and_copies_code() {
     assert_eq!(scans_after_one - initial_scans, 1);
     assert_eq!(counts, (exact_words, exact_chars));
     assert_eq!(subtitles_after, initial_subtitles);
-    assert_eq!(crate::app::preview_render_count(), initial_renders + 1);
+    assert_eq!(
+        crate::app::views::panes::preview_render_count(),
+        initial_renders + 1
+    );
 
     driver.with(|app| {
         let tab = app.main_window.active().unwrap();
@@ -1061,7 +1070,7 @@ fn vertical_split_balances_editor_and_preview_heights() {
     open_file(&mut driver, MAIN_WINDOW, md_path, false);
     driver.send(Msg::SetViewMode(MAIN_WINDOW, ViewMode::Split));
 
-    let ((src_w, src_h), (prev_w, prev_h)) = crate::app::last_split_pane_sizes();
+    let ((src_w, src_h), (prev_w, prev_h)) = crate::app::views::panes::last_split_pane_sizes();
     let total_h = src_h + prev_h;
     assert!(
         total_h > 300.0,
@@ -1094,7 +1103,7 @@ fn horizontal_split_balances_editor_and_preview_widths() {
     open_file(&mut driver, MAIN_WINDOW, md_path, false);
     driver.send(Msg::SetViewMode(MAIN_WINDOW, ViewMode::Split));
 
-    let ((src_w, src_h), (prev_w, prev_h)) = crate::app::last_split_pane_sizes();
+    let ((src_w, src_h), (prev_w, prev_h)) = crate::app::views::panes::last_split_pane_sizes();
     let total_w = src_w + prev_w;
     assert!(
         total_w > 700.0,
@@ -1122,28 +1131,28 @@ fn source_and_preview_panes_fill_content_width() {
     });
     open_file(&mut driver, MAIN_WINDOW, md_path.clone(), false);
 
-    let (_, preview_w) = crate::app::last_content_column_widths();
+    let (_, preview_w) = crate::app::views::panes::last_content_column_widths();
     assert!(
         (preview_w - 900.0).abs() <= 2.0,
         "preview column must fill content_width=900, got {preview_w}"
     );
 
     driver.send(Msg::SetViewMode(MAIN_WINDOW, ViewMode::Source));
-    let (editor_w, _) = crate::app::last_content_column_widths();
+    let (editor_w, _) = crate::app::views::panes::last_content_column_widths();
     assert!(
         (editor_w - 900.0).abs() <= 2.0,
         "source editor must fill content_width=900, got {editor_w}"
     );
 
     driver.send(Msg::SetContentWidth(MAIN_WINDOW, 1000));
-    let (editor_w, _) = crate::app::last_content_column_widths();
+    let (editor_w, _) = crate::app::views::panes::last_content_column_widths();
     assert!(
         (editor_w - 1000.0).abs() <= 2.0,
         "source editor must widen to content_width=1000, got {editor_w}"
     );
 
     driver.send(Msg::SetContentWidth(MAIN_WINDOW, 700));
-    let (editor_w, _) = crate::app::last_content_column_widths();
+    let (editor_w, _) = crate::app::views::panes::last_content_column_widths();
     assert!(
         (editor_w - 700.0).abs() <= 2.0,
         "source editor must narrow to content_width=700, got {editor_w}"
@@ -1153,13 +1162,13 @@ fn source_and_preview_panes_fill_content_width() {
         BlinkApp::new_for_test(sender, backups)
     });
     open_file(&mut narrow, MAIN_WINDOW, md_path, false);
-    let (_, narrow_preview_w) = crate::app::last_content_column_widths();
+    let (_, narrow_preview_w) = crate::app::views::panes::last_content_column_widths();
     assert!(
         (narrow_preview_w - 584.0).abs() <= 2.0,
         "preview column must fill narrow viewport minus margins, got {narrow_preview_w}"
     );
     narrow.send(Msg::SetViewMode(MAIN_WINDOW, ViewMode::Source));
-    let (narrow_editor_w, _) = crate::app::last_content_column_widths();
+    let (narrow_editor_w, _) = crate::app::views::panes::last_content_column_widths();
     assert!(
         (narrow_editor_w - 640.0).abs() <= 2.0,
         "source editor must fill narrow viewport width, got {narrow_editor_w}"
@@ -1540,8 +1549,8 @@ fn preview_image_scales_to_narrow_split_pane_via_aspect_fit() {
     driver.send(Msg::SetViewMode(MAIN_WINDOW, ViewMode::Split));
     driver.resize(800.0, 700.0);
 
-    let (_, (prev_w, _)) = crate::app::last_split_pane_sizes();
-    let (_, col_w) = crate::app::last_content_column_widths();
+    let (_, (prev_w, _)) = crate::app::views::panes::last_split_pane_sizes();
+    let (_, col_w) = crate::app::views::panes::last_content_column_widths();
     assert!(
         prev_w < 500.0 && col_w <= prev_w + 1.0,
         "split preview column ({col_w}) must fit narrow pane ({prev_w}) without horizontal overflow"
