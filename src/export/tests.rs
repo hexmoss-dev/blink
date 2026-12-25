@@ -229,3 +229,65 @@ fn export_recognizes_avif_heic_jxl_and_svg_after_long_comment() {
         Some("image/svg+xml")
     );
 }
+
+#[test]
+fn export_rejects_oversized_image() {
+    let dir = std::env::temp_dir().join(format!("blink-export-oversized-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("huge.gif");
+    let gif = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff\x21\xf9\x04\x01\x00\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b";
+    std::fs::write(&path, gif).unwrap();
+    let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_len(MAX_EXPORT_IMAGE_BYTES + 1).unwrap();
+    drop(file);
+
+    assert_eq!(image_data_uri(&path), None);
+    let small = dir.join("small.gif");
+    std::fs::write(&small, gif).unwrap();
+    assert!(image_data_uri_with_limit(&small, gif.len() as u64).is_some());
+    assert_eq!(
+        image_data_uri_with_limit(&small, gif.len() as u64 - 1),
+        None
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn export_rejects_fifo_image_without_blocking() {
+    use std::{process::Command, sync::mpsc, thread, time::Duration};
+
+    let dir = std::env::temp_dir().join(format!("blink-export-fifo-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let fifo = dir.join("pipe.gif");
+    let status = Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("run mkfifo");
+    assert!(status.success(), "mkfifo failed");
+
+    let fifo_for_thread = fifo.clone();
+    let (tx, rx) = mpsc::channel();
+    let handle = thread::spawn(move || {
+        let _ = tx.send(image_data_uri(&fifo_for_thread));
+    });
+
+    if let Ok(result) = rx.recv_timeout(Duration::from_millis(500)) {
+        let _ = handle.join();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(result, None, "FIFO must be rejected as non-regular file");
+    } else {
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            let _ = std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(0o4000)
+                .open(&fifo);
+        }
+        let _ = handle.join();
+        let _ = std::fs::remove_dir_all(&dir);
+        panic!("image_data_uri blocked on FIFO");
+    }
+}

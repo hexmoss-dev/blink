@@ -1,5 +1,8 @@
+#[cfg(target_os = "linux")]
+use std::os::unix::fs::OpenOptionsExt;
 use std::{
     fs,
+    io::Read as _,
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -747,12 +750,50 @@ impl BlinkApp {
     }
 }
 
+#[cfg(target_os = "linux")]
+const O_NONBLOCK: i32 = 0o4000;
+
 fn read_document_bounded(path: &Path) -> Result<(String, Option<FileFingerprint>), FileOpenError> {
-    let meta = fs::metadata(path).map_err(|err| FileOpenError::Io(err.to_string()))?;
-    if meta.len() > MAX_DOCUMENT_BYTES {
+    read_document_with_limit(path, MAX_DOCUMENT_BYTES)
+}
+
+fn read_document_with_limit(
+    path: &Path,
+    max_bytes: u64,
+) -> Result<(String, Option<FileFingerprint>), FileOpenError> {
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(target_os = "linux")]
+    opts.custom_flags(O_NONBLOCK);
+    let file = opts
+        .open(path)
+        .map_err(|err| FileOpenError::Io(err.to_string()))?;
+    let meta = file
+        .metadata()
+        .map_err(|err| FileOpenError::Io(err.to_string()))?;
+    if !meta.is_file() {
+        return Err(FileOpenError::Io(format!(
+            "{} is not a regular file",
+            path.display()
+        )));
+    }
+    if meta.len() > max_bytes {
         return Err(FileOpenError::TooLarge);
     }
-    let text = fs::read_to_string(path).map_err(|err| FileOpenError::Io(err.to_string()))?;
-    let fp = FileFingerprint::read_from_path(path).ok();
+    let fp = meta.modified().ok().map(|mtime| FileFingerprint {
+        mtime,
+        size: meta.len(),
+    });
+    let mut bytes = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|err| FileOpenError::Io(err.to_string()))?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(FileOpenError::TooLarge);
+    }
+    let text = String::from_utf8(bytes).map_err(|err| FileOpenError::Io(err.to_string()))?;
     Ok((text, fp))
 }
+
+#[cfg(test)]
+mod tests;
