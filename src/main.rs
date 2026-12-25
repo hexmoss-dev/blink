@@ -20,7 +20,7 @@ use std::process::ExitCode;
 use meridian_toolkit::prelude::*;
 use tracing_subscriber::EnvFilter;
 
-use crate::app::{BlinkApp, Msg};
+use crate::app::{BlinkApp, message::Msg};
 
 fn main() -> ExitCode {
     tracing_subscriber::fmt()
