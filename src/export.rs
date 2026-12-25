@@ -6,6 +6,9 @@ use base64ct::{Base64, Encoding};
 use pulldown_cmark::{CodeBlockKind, Event, Tag, TagEnd};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
+use std::io::Read as _;
+#[cfg(target_os = "linux")]
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use crate::markdown::{
@@ -110,14 +113,31 @@ pub struct Options {
 
 /// Largest image file embedded as a base64 `data:` URI during HTML export.
 const MAX_EXPORT_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
+#[cfg(target_os = "linux")]
+const O_NONBLOCK: i32 = 0o4000;
 
 /// An image file as a `data:` URI, when it is a recognized image format.
 fn image_data_uri(path: &Path) -> Option<String> {
-    let meta = std::fs::metadata(path).ok()?;
-    if meta.len() > MAX_EXPORT_IMAGE_BYTES {
+    image_data_uri_with_limit(path, MAX_EXPORT_IMAGE_BYTES)
+}
+
+fn image_data_uri_with_limit(path: &Path, max_bytes: u64) -> Option<String> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(target_os = "linux")]
+    opts.custom_flags(O_NONBLOCK);
+    let file = opts.open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > max_bytes {
         return None;
     }
-    let bytes = std::fs::read(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > max_bytes {
+        return None;
+    }
     let mime = crate::picture::mime_type(&bytes)?;
     Some(format!(
         "data:{mime};base64,{}",
