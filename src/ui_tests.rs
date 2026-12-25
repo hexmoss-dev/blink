@@ -3,13 +3,14 @@
 use std::{
     fs,
     path::PathBuf,
-    time::{SystemTime, UNIX_EPOCH},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use meridian_toolkit::{App, CodePos, DragPhase, OpenTarget, testing::AppDriver};
+use meridian_toolkit::{App, CodePos, DragPhase, OpenTarget, WindowState, testing::AppDriver};
 
 use crate::{
-    app::{AutosaveResult, BlinkApp, MAIN_WINDOW, Msg},
+    app::{AutosaveResult, BlinkApp, ExportError, MAIN_WINDOW, Msg, SettingsSaveError},
     conflict::FileFingerprint,
     doc::{DiskConflict, ViewMode},
     markdown,
@@ -893,7 +894,7 @@ fn recovery_alert_preserves_backup_on_defer_restore_and_read_failure() {
     // Deferring recovery (Escape) clears the prompt without deleting the backup.
     let mut driver = AppDriver::with_size(1000.0, 700.0, |sender| {
         let mut app = BlinkApp::new_for_test(sender, backups.clone());
-        app.recovery_queue.push(record.clone());
+        app.recovery_queue.push_back(record.clone());
         app
     });
     assert!(driver.shows("Recover Unsaved Document?"));
@@ -904,7 +905,7 @@ fn recovery_alert_preserves_backup_on_defer_restore_and_read_failure() {
     // Restoring opens the document and keeps the backup file until explicitly saved/closed.
     let mut driver2 = AppDriver::with_size(1000.0, 700.0, |sender| {
         let mut app = BlinkApp::new_for_test(sender, backups.clone());
-        app.recovery_queue.push(record.clone());
+        app.recovery_queue.push_back(record.clone());
         app
     });
     driver2.press("Restore");
@@ -1649,6 +1650,138 @@ fn editor_and_preview_scroll_under_floating_toolbar() {
             .is_none(),
         "focus mode must hide toolbar scrolled-header-band"
     );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn fingerprint_poll_pauses_while_suspended_and_resumes_when_unsuspended() {
+    let dir = unique_test_dir("suspend-poll");
+    let backups = dir.join("backups");
+    let path = dir.join("shared.md");
+    fs::write(&path, "initial").unwrap();
+
+    let mut driver = AppDriver::with_size(1000.0, 700.0, |sender| {
+        BlinkApp::new_for_test(sender, backups)
+            .with_fingerprint_poll_interval(Duration::from_millis(30))
+    });
+    open_file(&mut driver, MAIN_WINDOW, path.clone(), false);
+
+    let mut suspended = WindowState::default();
+    suspended.suspended = true;
+    driver.set_window_state(suspended);
+
+    thread::sleep(Duration::from_millis(20));
+    fs::write(&path, "externally updated content").unwrap();
+
+    let deadline = Instant::now() + Duration::from_millis(180);
+    while Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(15));
+        driver.settle();
+    }
+    assert_eq!(
+        driver.with(|app| app.main_window.active().unwrap().disk_conflict),
+        None,
+        "fingerprint poll timer must not fire while suspended"
+    );
+
+    driver.set_window_state(WindowState::default());
+    driver.run_until("fingerprint poll after resume", |d| {
+        d.with(|app| app.main_window.active().unwrap().disk_conflict)
+            == Some(DiskConflict::ModifiedExternally)
+    });
+
+    driver.press("Reload");
+    settle_io(&mut driver);
+    assert_eq!(
+        driver.with(|app| app.main_window.active().unwrap().text()),
+        "externally updated content"
+    );
+
+    thread::sleep(Duration::from_millis(20));
+    fs::write(&path, "third external revision on disk").unwrap();
+    driver.run_until("periodic fingerprint poll after resume", |d| {
+        d.with(|app| app.main_window.active().unwrap().disk_conflict)
+            == Some(DiskConflict::ModifiedExternally)
+    });
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn recovery_queue_processes_multiple_backups_in_fifo_order() {
+    use crate::backup::{self, BackupRecord};
+
+    let dir = unique_test_dir("recovery-fifo");
+    let backups = dir.join("backups");
+    let make_record = |id: &str, name: &str| BackupRecord {
+        version: BackupRecord::CURRENT_VERSION,
+        backup_id: id.to_owned(),
+        original_path: None,
+        original_mtime_secs: None,
+        original_size: None,
+        backup_timestamp_secs: backup::now_secs(),
+        owner_pid: 999_999,
+        display_name: name.to_owned(),
+    };
+    let first = make_record("fifo-1", "first.md");
+    let second = make_record("fifo-2", "second.md");
+    let third = make_record("fifo-3", "third.md");
+    backup::write_backup(&backups, &first, "first body").unwrap();
+    backup::write_backup(&backups, &second, "second body").unwrap();
+    backup::write_backup(&backups, &third, "third body").unwrap();
+
+    let mut driver = AppDriver::with_size(1000.0, 700.0, |sender| {
+        let mut app = BlinkApp::new_for_test(sender, backups.clone());
+        app.recovery_queue.push_back(first.clone());
+        app.recovery_queue.push_back(second.clone());
+        app.recovery_queue.push_back(third.clone());
+        app
+    });
+
+    assert!(driver.shows("Unsaved changes to “first.md” were found from a previous session."));
+    driver.press("Restore");
+    assert_eq!(
+        driver.with(|app| app.main_window.active().unwrap().text()),
+        "first body"
+    );
+
+    assert!(driver.shows("Unsaved changes to “second.md” were found from a previous session."));
+    driver.send(Msg::DiscardRecovery);
+    assert!(backup::read_content(&backups, &second.backup_id).is_err());
+
+    assert!(driver.shows("Unsaved changes to “third.md” were found from a previous session."));
+    driver.send(Msg::DeferRecovery);
+    assert!(driver.with(|app| app.recovery_queue.is_empty()));
+    assert!(backup::read_content(&backups, &third.backup_id).is_ok());
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn typed_background_error_messages_format_and_toast() {
+    assert_eq!(
+        SettingsSaveError::Io("disk full".to_owned()).to_string(),
+        "disk full"
+    );
+    assert_eq!(
+        ExportError::PdfRender("cairo error".to_owned()).to_string(),
+        "cairo error"
+    );
+    assert_eq!(
+        ExportError::Write("permission denied".to_owned()).to_string(),
+        "permission denied"
+    );
+
+    let (mut driver, dir) = new_driver("typed-errors");
+    driver.send(Msg::SettingsSaved(Err(SettingsSaveError::Io(
+        "read-only fs".to_owned(),
+    ))));
+    driver.send(Msg::ExportFinished(
+        MAIN_WINDOW,
+        Err(ExportError::Write("permission denied".to_owned())),
+    ));
+    assert!(driver.shows("Could not export the file: permission denied"));
 
     let _ = fs::remove_dir_all(dir);
 }
