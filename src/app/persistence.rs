@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use super::{
     AUTOSAVE_DELAY, BACKUP_DELAY, BlinkApp,
-    message::{AutosaveResult, Msg},
+    message::{AutosaveResult, Msg, PolledConflict},
     window::DocWindow,
 };
 use crate::{
@@ -166,7 +166,7 @@ impl BlinkApp {
 
     fn collect_fingerprint_targets<'a>(
         windows: impl IntoIterator<Item = &'a DocWindow>,
-    ) -> Vec<(u64, PathBuf, FileFingerprint)> {
+    ) -> Vec<(u64, PathBuf, FileFingerprint, u64)> {
         windows
             .into_iter()
             .filter(|win| !win.suspended)
@@ -175,7 +175,12 @@ impl BlinkApp {
                 if tab.disk_conflict.is_some() {
                     return None;
                 }
-                Some((tab.id, tab.path.clone()?, tab.fingerprint?))
+                Some((
+                    tab.id,
+                    tab.path.clone()?,
+                    tab.fingerprint?,
+                    tab.save_generation,
+                ))
             })
             .collect()
     }
@@ -201,28 +206,46 @@ impl BlinkApp {
             if tab.disk_conflict.is_some() {
                 return None;
             }
-            Some((tab.id, tab.path.clone()?, tab.fingerprint?))
+            Some((
+                tab.id,
+                tab.path.clone()?,
+                tab.fingerprint?,
+                tab.save_generation,
+            ))
         });
         if let Some(target) = target {
             self.spawn_fingerprint_poll(vec![target]);
         }
     }
 
-    fn spawn_fingerprint_poll(&mut self, targets: Vec<(u64, PathBuf, FileFingerprint)>) {
-        if targets.is_empty() {
+    fn spawn_fingerprint_poll(&mut self, targets: Vec<(u64, PathBuf, FileFingerprint, u64)>) {
+        if self.fingerprint_poll_in_flight || targets.is_empty() {
             return;
         }
+        self.fingerprint_poll_in_flight = true;
         self.pending_io += 1;
         self.sender
             .spawn_blocking(move || {
                 let mut conflicts = Vec::new();
-                for (tab_id, path, expected) in targets {
+                for (tab_id, path, expected, save_generation) in targets {
                     match FileFingerprint::read_from_path(&path) {
                         Ok(current) if current.conflicts_with(&expected) => {
-                            conflicts.push((tab_id, DiskConflict::ModifiedExternally));
+                            conflicts.push(PolledConflict {
+                                tab_id,
+                                path,
+                                expected,
+                                save_generation,
+                                conflict: DiskConflict::ModifiedExternally,
+                            });
                         }
                         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                            conflicts.push((tab_id, DiskConflict::DeletedOnDisk));
+                            conflicts.push(PolledConflict {
+                                tab_id,
+                                path,
+                                expected,
+                                save_generation,
+                                conflict: DiskConflict::DeletedOnDisk,
+                            });
                         }
                         _ => {}
                     }
@@ -232,17 +255,18 @@ impl BlinkApp {
             .detach();
     }
 
-    pub(super) fn apply_polled_fingerprints(
-        &mut self,
-        conflicts: Vec<(u64, DiskConflict)>,
-    ) -> bool {
+    pub(super) fn apply_polled_fingerprints(&mut self, conflicts: Vec<PolledConflict>) -> bool {
+        self.fingerprint_poll_in_flight = false;
         self.pending_io = self.pending_io.saturating_sub(1);
         let mut changed = false;
-        for (tab_id, conflict) in conflicts {
-            if let Some((_, tab)) = self.find_tab_mut(tab_id)
-                && tab.disk_conflict != Some(conflict)
+        for entry in conflicts {
+            if let Some((_, tab)) = self.find_tab_mut(entry.tab_id)
+                && tab.path.as_deref() == Some(entry.path.as_path())
+                && tab.fingerprint == Some(entry.expected)
+                && tab.save_generation == entry.save_generation
+                && tab.disk_conflict != Some(entry.conflict)
             {
-                tab.disk_conflict = Some(conflict);
+                tab.disk_conflict = Some(entry.conflict);
                 changed = true;
             }
         }

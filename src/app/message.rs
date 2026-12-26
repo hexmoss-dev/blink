@@ -41,6 +41,16 @@ pub enum ClassifiedTarget {
     },
 }
 
+/// External disk conflict paired with the tab snapshot captured when polling started.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PolledConflict {
+    pub tab_id: u64,
+    pub path: PathBuf,
+    pub expected: FileFingerprint,
+    pub save_generation: u64,
+    pub conflict: DiskConflict,
+}
+
 /// Messages processed by [`BlinkApp`].
 #[derive(Clone, Debug)]
 pub enum Msg {
@@ -135,7 +145,7 @@ pub enum Msg {
         ok: bool,
     },
     PollFingerprints,
-    FingerprintsPolled(Vec<(u64, DiskConflict)>),
+    FingerprintsPolled(Vec<PolledConflict>),
     FlushSettingsSave,
     SettingsSaved(Result<(), SettingsSaveError>),
 

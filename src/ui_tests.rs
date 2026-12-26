@@ -12,7 +12,7 @@ use meridian_toolkit::{App, CodePos, DragPhase, OpenTarget, WindowState, testing
 use crate::{
     app::{
         BlinkApp, MAIN_WINDOW,
-        message::{AutosaveResult, ExportError, Msg, SettingsSaveError},
+        message::{AutosaveResult, ExportError, Msg, PolledConflict, SettingsSaveError},
     },
     conflict::FileFingerprint,
     doc::{DiskConflict, ViewMode},
@@ -1831,5 +1831,112 @@ fn concurrent_edit_during_save_keeps_persistence_timers_armed() {
         driver.with(|app| app.has_backup_timer(tab_id)),
         "backup timer must stay armed when edits arrived during an in-flight save"
     );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn stale_fingerprint_poll_after_save_does_not_flag_conflict() {
+    let (mut driver, dir) = new_driver("stale-poll-save");
+    let path = dir.join("note.md");
+    fs::write(&path, "v1").unwrap();
+
+    open_file(&mut driver, MAIN_WINDOW, path.clone(), false);
+    let (tab_id, old_fp, old_gen) = driver.with(|app| {
+        let tab = app.main_window.active().unwrap();
+        (tab.id, tab.fingerprint.unwrap(), tab.save_generation)
+    });
+
+    driver.with(|app| {
+        app.main_window.active().unwrap().handle.insert(" updated");
+    });
+    driver.send(Msg::Save(MAIN_WINDOW));
+    settle_io(&mut driver);
+
+    driver.send(Msg::FingerprintsPolled(vec![PolledConflict {
+        tab_id,
+        path,
+        expected: old_fp,
+        save_generation: old_gen,
+        conflict: DiskConflict::ModifiedExternally,
+    }]));
+
+    assert_eq!(
+        driver.with(|app| app.main_window.active().unwrap().disk_conflict),
+        None,
+        "stale fingerprint poll from before save must not flag ModifiedExternally"
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn stale_fingerprint_poll_after_save_as_does_not_flag_conflict() {
+    let (mut driver, dir) = new_driver("stale-poll-save-as");
+    let first = dir.join("first.md");
+    let second = dir.join("second.md");
+    fs::write(&first, "alpha").unwrap();
+
+    open_file(&mut driver, MAIN_WINDOW, first.clone(), false);
+    let (tab_id, old_fp, old_gen) = driver.with(|app| {
+        let tab = app.main_window.active().unwrap();
+        (tab.id, tab.fingerprint.unwrap(), tab.save_generation)
+    });
+
+    driver.send(Msg::SaveAsChosen(MAIN_WINDOW, tab_id, second));
+    settle_io(&mut driver);
+
+    driver.send(Msg::FingerprintsPolled(vec![PolledConflict {
+        tab_id,
+        path: first,
+        expected: old_fp,
+        save_generation: old_gen,
+        conflict: DiskConflict::DeletedOnDisk,
+    }]));
+
+    assert_eq!(
+        driver.with(|app| app.main_window.active().unwrap().disk_conflict),
+        None,
+        "stale fingerprint poll for previous Save As path must be ignored"
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn overlapping_fingerprint_polls_do_not_pile_up_and_live_conflict_still_flags() {
+    let (driver, dir) = new_driver("poll-pileup");
+    let path = dir.join("watched.md");
+    fs::write(&path, "initial").unwrap();
+    let fp = FileFingerprint::read_from_path(&path).unwrap();
+
+    let mut app = BlinkApp::new_for_test(driver.sender(), dir.join("backups-direct"));
+    let tab = app.main_window.active_mut().unwrap();
+    let tab_id = tab.id;
+    tab.path = Some(path.clone());
+    tab.fingerprint = Some(fp);
+    let save_generation = tab.save_generation;
+
+    app.update(Msg::PollFingerprints);
+    app.update(Msg::PollFingerprints);
+    assert_eq!(
+        app.pending_io_count(),
+        1,
+        "overlapping PollFingerprints while one is in flight must not stack blocking polls"
+    );
+
+    app.update(Msg::FingerprintsPolled(vec![PolledConflict {
+        tab_id,
+        path,
+        expected: fp,
+        save_generation,
+        conflict: DiskConflict::ModifiedExternally,
+    }]));
+    assert_eq!(app.pending_io_count(), 0);
+    assert_eq!(
+        app.main_window.active().unwrap().disk_conflict,
+        Some(DiskConflict::ModifiedExternally)
+    );
+
     let _ = fs::remove_dir_all(dir);
 }

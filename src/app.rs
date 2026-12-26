@@ -73,6 +73,7 @@ pub struct BlinkApp {
     preview_timers: HashMap<u64, Timer>,
     settings_save_timer: Option<Timer>,
     pending_io: usize,
+    fingerprint_poll_in_flight: bool,
     last_dark_mode: Cell<bool>,
     persist_settings: bool,
     fingerprint_poll_interval: Option<Duration>,
@@ -137,6 +138,7 @@ impl BlinkApp {
             preview_timers: HashMap::new(),
             settings_save_timer: None,
             pending_io: 0,
+            fingerprint_poll_in_flight: false,
             last_dark_mode: Cell::new(false),
             persist_settings,
             fingerprint_poll_interval: persist_settings.then_some(FINGERPRINT_POLL),
@@ -158,6 +160,11 @@ impl BlinkApp {
     #[cfg(test)]
     pub fn has_backup_timer(&self, tab_id: u64) -> bool {
         self.backup_timers.contains_key(&tab_id)
+    }
+
+    #[cfg(test)]
+    pub fn pending_io_count(&self) -> usize {
+        self.pending_io
     }
 
     fn settings_mut(&mut self) -> &mut Settings {
