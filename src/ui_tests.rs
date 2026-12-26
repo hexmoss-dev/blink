@@ -1794,3 +1794,42 @@ fn typed_background_error_messages_format_and_toast() {
 
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn concurrent_edit_during_save_keeps_persistence_timers_armed() {
+    let (mut driver, dir) = new_driver("concurrent-save");
+    let md_path = dir.join("note.md");
+    fs::write(&md_path, "initial").unwrap();
+    open_file(&mut driver, MAIN_WINDOW, md_path.clone(), false);
+
+    let (tab_id, saved_version, generation, backup_id) = driver.with(|app| {
+        let tab = app.main_window.active().unwrap();
+        (
+            tab.id,
+            tab.handle.version(),
+            tab.save_generation,
+            tab.backup_id.clone(),
+        )
+    });
+    // Edit after the save snapshot was taken so `tab.handle.version() > saved_version`.
+    driver.with(|app| {
+        let tab = app.main_window.active().unwrap();
+        tab.handle.insert(" more text");
+    });
+    driver.send(Msg::SaveFinished {
+        win_id: MAIN_WINDOW,
+        tab_id,
+        path: md_path,
+        canonical: None,
+        fallback_name: "note.md".to_owned(),
+        saved_version,
+        generation,
+        result: Ok((None, backup_id)),
+    });
+
+    assert!(
+        driver.with(|app| app.has_backup_timer(tab_id)),
+        "backup timer must stay armed when edits arrived during an in-flight save"
+    );
+    let _ = fs::remove_dir_all(dir);
+}
