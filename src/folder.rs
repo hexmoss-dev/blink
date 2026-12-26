@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 /// is listed in part rather than walked for minutes.
 pub const MAX_FILES: usize = 5000;
 
+/// The most folders walked in one scan so trees full of non-Markdown directories stay bounded.
+pub const MAX_FOLDERS: usize = 5000;
+
 /// Folders never walked into besides hidden ones: what package managers and build tools
 /// fill with files nobody writes by hand.
 const SKIPPED_FOLDERS: &[&str] = &["node_modules", "target"];
@@ -71,11 +74,16 @@ impl Listing {
 /// which could lead back up; a link to a file is listed. Folders that cannot be read are
 /// passed over.
 pub fn scan(root: &Path, max_files: usize) -> Listing {
+    scan_bounded(root, max_files, MAX_FOLDERS)
+}
+
+pub fn scan_bounded(root: &Path, max_files: usize, max_folders: usize) -> Listing {
     let mut listing = Listing::default();
     let mut count = 0;
     listing.entries = scan_folder(
         root,
         max_files,
+        max_folders,
         &mut count,
         &mut listing.truncated,
         &mut listing.folders,
@@ -86,10 +94,15 @@ pub fn scan(root: &Path, max_files: usize) -> Listing {
 fn scan_folder(
     folder: &Path,
     max_files: usize,
+    max_folders: usize,
     count: &mut usize,
     truncated: &mut bool,
     folders: &mut Vec<PathBuf>,
 ) -> Vec<Entry> {
+    if folders.len() >= max_folders {
+        *truncated = true;
+        return Vec::new();
+    }
     let Ok(read) = fs::read_dir(folder) else {
         return Vec::new();
     };
@@ -105,7 +118,11 @@ fn scan_folder(
             let path = entry.path();
             if file_type.is_dir() {
                 (!SKIPPED_FOLDERS.contains(&name.as_str())).then_some((name, path, true))
-            } else if is_markdown(&path) && fs::metadata(&path).is_ok_and(|meta| meta.is_file()) {
+            } else if is_markdown(&path)
+                && (file_type.is_file()
+                    || (file_type.is_symlink()
+                        && fs::metadata(&path).is_ok_and(|meta| meta.is_file())))
+            {
                 Some((name, path, false))
             } else {
                 None
@@ -120,7 +137,7 @@ fn scan_folder(
             break;
         }
         if is_folder {
-            let children = scan_folder(&path, max_files, count, truncated, folders);
+            let children = scan_folder(&path, max_files, max_folders, count, truncated, folders);
             if !children.is_empty() {
                 entries.push(Entry {
                     name,
@@ -171,11 +188,24 @@ fn is_markdown(path: &Path) -> bool {
     })
 }
 
+fn cmp_ignore_case(a: &str, b: &str) -> Ordering {
+    if a.is_ascii() && b.is_ascii() {
+        return a
+            .as_bytes()
+            .iter()
+            .map(u8::to_ascii_lowercase)
+            .cmp(b.as_bytes().iter().map(u8::to_ascii_lowercase));
+    }
+    a.chars()
+        .flat_map(char::to_lowercase)
+        .cmp(b.chars().flat_map(char::to_lowercase))
+}
+
 /// Folders before files, each by name regardless of case.
 fn order(a: &str, a_is_folder: bool, b: &str, b_is_folder: bool) -> Ordering {
     b_is_folder
         .cmp(&a_is_folder)
-        .then_with(|| a.to_lowercase().cmp(&b.to_lowercase()))
+        .then_with(|| cmp_ignore_case(a, b))
         .then_with(|| a.cmp(b))
 }
 
