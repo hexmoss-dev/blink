@@ -291,3 +291,17 @@ fn export_rejects_fifo_image_without_blocking() {
         panic!("image_data_uri blocked on FIFO");
     }
 }
+
+#[test]
+fn export_rejects_control_char_smuggled_javascript_urls() {
+    let html = render(
+        "[tab](java&#x09;script:alert(1))\n\n[lead](&#x01;javascript:alert(1))\n\n[lf](java&#x0a;script:alert(1))\n",
+    );
+    assert!(
+        !html.to_ascii_lowercase().contains("script:alert"),
+        "exported HTML must never emit control-char smuggled javascript URLs: {html}"
+    );
+    assert!(html.contains("<a href=\"\">tab</a>"));
+    assert!(html.contains("<a href=\"\">lead</a>"));
+    assert!(html.contains("<a href=\"\">lf</a>"));
+}
