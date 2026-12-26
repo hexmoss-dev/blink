@@ -22,6 +22,9 @@ pub const MIN_ZOOM: i32 = -5;
 pub const MAX_ZOOM: i32 = 21;
 pub const MAX_RECENT_FILES: usize = 10;
 pub const MAX_RECENT_FOLDERS: usize = 5;
+/// Settings TOML with bounded recent-path lists stays well under a few KiB;
+/// 256 KiB caps reads on tampered files.
+const MAX_SETTINGS_BYTES: u64 = 256 * 1024;
 
 /// Appearance override stored in settings.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,7 +113,7 @@ impl Settings {
     }
 
     pub fn load_from(path: &Path) -> Self {
-        let text = match fs::read_to_string(path) {
+        let text = match crate::backup::read_regular_text(path, MAX_SETTINGS_BYTES) {
             Ok(text) => text,
             Err(err) if err.kind() == io::ErrorKind::NotFound => return Self::default(),
             Err(err) => {
