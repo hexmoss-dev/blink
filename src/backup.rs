@@ -22,7 +22,7 @@ const MAX_BACKUP_RECORD_BYTES: u64 = 64 * 1024;
 #[cfg(target_os = "linux")]
 const O_NONBLOCK: i32 = 0o4000;
 
-fn read_regular_text(path: &Path, max_bytes: u64) -> io::Result<String> {
+pub(crate) fn read_regular_text(path: &Path, max_bytes: u64) -> io::Result<String> {
     let mut opts = fs::OpenOptions::new();
     opts.read(true);
     #[cfg(target_os = "linux")]
