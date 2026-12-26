@@ -4,7 +4,7 @@
 
 Name:           blink
 # The release workflow and Copr set Version to the tag they build.
-Version:        0.11.2
+Version:        0.11.3
 Release:        1%{?dist}
 Summary:        Edit Markdown with a live preview
 
@@ -104,6 +104,12 @@ test -x %{buildroot}%{_bindir}/blink
 %{_datadir}/icons/hicolor/symbolic/apps/%{app_id}-symbolic.svg
 
 %changelog
+* Sat Dec 26 2026 sachesi <xsachesi@pm.me> - 0.11.3-1
+- Pause file fingerprint polling while windows are suspended and check on resume
+- Reject non-regular and oversized files during document open, HTML image export, and backup reads
+- Create backup lock files with mode 0600 directly
+- Build against meridian-toolkit, meridian-desktop, meridian-loop, and meridian-i18n 0.9.0
+
 * Thu Dec 24 2026 sachesi <xsachesi@pm.me> - 0.11.2-1
 - Build against meridian-toolkit, meridian-desktop, meridian-loop, and meridian-i18n 0.8.3
 

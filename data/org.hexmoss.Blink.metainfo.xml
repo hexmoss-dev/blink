@@ -82,6 +82,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.11.3" date="2026-12-26">
+      <description>
+        <p>Suspended windows stop polling open files for external edits and check immediately on resume, idle worker threads exit when unused, document opens, HTML export images, and backup reads reject non-regular or oversized files without blocking, backup lock files are created with private permissions, and Markdown Editor builds against meridian-toolkit 0.9.0.</p>
+        <p xml:lang="uk">Призупинені вікна припиняють опитування відкритих файлів на зовнішні правки та виконують перевірку одразу після повернення, неактивні фонові потоки завершуються, відкриття документів, зображення в експорті HTML і читання резервних копій відхиляють нерегулярні або надто великі файли без блокування, файли блокування резервних копій створюються з приватними правами, а Редактор Markdown збирається з meridian-toolkit 0.9.0.</p>
+        <p xml:lang="ru">Приостановленные окна прекращают опрос открытых файлов на внешние правки и выполняют проверку сразу после возвращения, простаивающие фоновые потоки завершаются, открытие документов, изображения при экспорте в HTML и чтение резервных копий отклоняют нерегулярные или слишком большие файлы без блокировки, файлы блокировки резервных копий создаются с приватными правами, а Редактор Markdown собирается с meridian-toolkit 0.9.0.</p>
+      </description>
+    </release>
     <release version="0.11.2" date="2026-12-24">
       <description>
         <p>Markdown Editor builds against meridian-toolkit 0.8.3 with unified adaptive glass surfaces and default 25% surface accent tinting.</p>
