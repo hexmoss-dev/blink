@@ -271,3 +271,19 @@ fn details_and_summaries_are_found_in_html() {
             .all(|part| matches!(part, HtmlPart::Text(_)))
     );
 }
+
+#[test]
+fn link_target_rejects_control_chars_and_nul_percent_encoding() {
+    let base = Path::new("/docs");
+    assert_eq!(link_target("java\tscript:alert(1)", Some(base)), None);
+    assert_eq!(link_target("\x01javascript:alert(1)", Some(base)), None);
+    assert_eq!(link_target("java\nscript:alert(1)", Some(base)), None);
+    assert_eq!(link_target("notes%00evil.md", Some(base)), None);
+    assert_eq!(link_target("notes\0evil.md", Some(base)), None);
+    assert_eq!(
+        link_target("../README.MARKDOWN", Some(base)),
+        Some(LinkTarget::Document(PathBuf::from(
+            "/docs/../README.MARKDOWN"
+        )))
+    );
+}
