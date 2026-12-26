@@ -558,17 +558,30 @@ pub fn footnote_reference_id(label: &str) -> String {
     format!("fnref:{label}")
 }
 
+/// Whether `url` contains ASCII control characters (`< 0x20` or `0x7f`), which
+/// browsers strip or normalize during scheme parsing.
+pub fn has_control_chars(url: &str) -> bool {
+    url.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
+}
+
 /// True when `url` carries an explicit RFC 3986 URI scheme (`scheme:`).
 pub fn url_has_scheme(url: &str) -> bool {
-    let bytes = url.as_bytes();
-    if bytes.first().is_none_or(|c| !c.is_ascii_alphabetic()) {
-        return false;
-    }
-    for &c in bytes {
-        if c == b':' {
+    let mut saw_alpha = false;
+    for byte in url.bytes() {
+        if byte <= 0x20 || byte == 0x7f {
+            continue;
+        }
+        if !saw_alpha {
+            if !byte.is_ascii_alphabetic() {
+                return false;
+            }
+            saw_alpha = true;
+            continue;
+        }
+        if byte == b':' {
             return true;
         }
-        if !(c.is_ascii_alphanumeric() || matches!(c, b'+' | b'-' | b'.')) {
+        if !(byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.')) {
             return false;
         }
     }
@@ -577,7 +590,8 @@ pub fn url_has_scheme(url: &str) -> bool {
 
 /// Whether a link may be handed to the system URI launcher.
 pub fn is_safe_link(url: &str) -> bool {
-    url.starts_with("http://") || url.starts_with("https://") || url.starts_with("mailto:")
+    !has_control_chars(url)
+        && (url.starts_with("http://") || url.starts_with("https://") || url.starts_with("mailto:"))
 }
 
 /// What a link in the preview resolves to.
@@ -590,6 +604,9 @@ pub enum LinkTarget {
 
 /// Resolves a link in a document located under `base_dir`.
 pub fn link_target(url: &str, base_dir: Option<&Path>) -> Option<LinkTarget> {
+    if has_control_chars(url) {
+        return None;
+    }
     if is_safe_link(url) {
         return Some(LinkTarget::Web(url.to_owned()));
     }
@@ -606,6 +623,9 @@ pub fn link_target(url: &str, base_dir: Option<&Path>) -> Option<LinkTarget> {
     let decoded = percent_encoding::percent_decode_str(path_part)
         .decode_utf8()
         .ok()?;
+    if decoded.contains('\0') {
+        return None;
+    }
     let path = Path::new(decoded.as_ref());
     let is_md = path.extension().is_some_and(|extension| {
         extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("markdown")
