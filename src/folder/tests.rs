@@ -130,6 +130,29 @@ fn stops_at_the_limit_and_says_so() {
 }
 
 #[test]
+fn stops_at_folder_limit_when_tree_has_no_markdown() {
+    let root = unique_dir("folder-limit");
+    for idx in 0..12 {
+        fs::create_dir_all(root.join(format!("dir-{idx:02}"))).unwrap();
+    }
+
+    let listing = scan_bounded(&root, MAX_FILES, 5);
+    assert!(
+        listing.truncated,
+        "exceeding max_folders must mark listing as truncated"
+    );
+    assert_eq!(
+        listing.folders.len(),
+        5,
+        "folder scan must stop once max_folders is reached"
+    );
+    let exact = scan_bounded(&root, MAX_FILES, 13);
+    assert!(!exact.truncated);
+    assert_eq!(exact.folders.len(), 13);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn filter_keeps_matches_and_the_folders_to_them() {
     let root = unique_dir("filter");
     for name in [
