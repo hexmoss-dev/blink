@@ -225,3 +225,162 @@ fn lock_lifecycle() {
     assert!(!lock_present(&dir, pid));
     let _ = fs::remove_dir_all(dir);
 }
+
+#[cfg(unix)]
+fn run_without_blocking<T: Send + 'static>(
+    fifo: &Path,
+    action: impl FnOnce() -> T + Send + 'static,
+) -> T {
+    use std::{sync::mpsc, thread, time::Duration};
+
+    let (tx, rx) = mpsc::channel();
+    let handle = thread::spawn(move || {
+        let _ = tx.send(action());
+    });
+    if let Ok(value) = rx.recv_timeout(Duration::from_millis(500)) {
+        handle.join().expect("reader thread joined");
+        value
+    } else {
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            let _ = fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(0o4000)
+                .open(fifo);
+        }
+        let _ = handle.join();
+        panic!("operation blocked on FIFO {}", fifo.display());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn lock_present_rejects_fifo_without_blocking() {
+    use std::process::Command;
+
+    let dir = unique_dir("fifo-lock");
+    let pid = 4243;
+    let fifo = lock_path(&dir, pid);
+    let status = Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("run mkfifo");
+    assert!(status.success());
+
+    let dir_clone = dir.clone();
+    let present = run_without_blocking(&fifo, move || lock_present(&dir_clone, pid));
+    assert!(
+        !present,
+        "FIFO lock file must not be treated as a held lock"
+    );
+
+    let oversized_pid = 4244;
+    let oversized_path = lock_path(&dir, oversized_pid);
+    fs::write(&oversized_path, "x".repeat(MAX_LOCK_BYTES as usize + 1))
+        .expect("write oversized lock");
+    assert!(
+        read_regular_text(&oversized_path, MAX_LOCK_BYTES).is_err(),
+        "oversized lock file must be rejected"
+    );
+    assert!(!lock_present(&dir, oversized_pid));
+
+    // Preexisting wider lock file is tightened back to 0o600 on create_lock.
+    let loose_pid = 4245;
+    let loose_path = lock_path(&dir, loose_pid);
+    fs::write(&loose_path, "stale").expect("seed loose lock");
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&loose_path, fs::Permissions::from_mode(0o644)).expect("set 0644");
+        create_lock(&dir, loose_pid).expect("create lock");
+        let mode = fs::metadata(&loose_path)
+            .expect("lock metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn read_content_rejects_fifo_and_oversized_files() {
+    let dir = unique_dir("bounded-content");
+    let oversized_id = "oversized";
+    let oversized_path = dir.join(format!("{oversized_id}.content"));
+    let file = fs::File::create(&oversized_path).expect("create oversized content");
+    file.set_len(crate::app::MAX_DOCUMENT_BYTES + 1)
+        .expect("set oversized length");
+    drop(file);
+    assert!(
+        read_content(&dir, oversized_id).is_err(),
+        "oversized backup content must be rejected"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::process::Command;
+
+        let fifo_id = "pipe";
+        let fifo = dir.join(format!("{fifo_id}.content"));
+        let status = Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("run mkfifo");
+        assert!(status.success());
+
+        let dir_clone = dir.clone();
+        let result = run_without_blocking(&fifo, move || read_content(&dir_clone, fifo_id));
+        assert!(result.is_err(), "FIFO backup content must be rejected");
+    }
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn list_records_skips_fifo_and_oversized_records() {
+    let dir = unique_dir("bounded-records");
+    let valid = sample_record();
+    write_backup(&dir, &valid, "draft").expect("write valid backup");
+
+    let mut oversized_toml = toml::to_string(&BackupRecord {
+        backup_id: "huge".to_string(),
+        ..sample_record()
+    })
+    .expect("serialize record");
+    oversized_toml.push('\n');
+    while oversized_toml.len() <= 64 * 1024 {
+        oversized_toml.push_str("# padding line to exceed backup record byte limit\n");
+    }
+    fs::write(dir.join("huge.toml"), oversized_toml).expect("write oversized record");
+
+    #[cfg(unix)]
+    {
+        use std::process::Command;
+
+        let fifo = dir.join("pipe.toml");
+        let status = Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("run mkfifo");
+        assert!(status.success());
+
+        let dir_clone = dir.clone();
+        let listed = run_without_blocking(&fifo, move || list_records(&dir_clone))
+            .expect("list records succeeds");
+        assert_eq!(
+            listed,
+            vec![valid],
+            "FIFO and oversized .toml records must be skipped"
+        );
+    }
+
+    #[cfg(not(unix))]
+    {
+        let listed = list_records(&dir).expect("list records succeeds");
+        assert_eq!(listed, vec![valid]);
+    }
+
+    let _ = fs::remove_dir_all(dir);
+}

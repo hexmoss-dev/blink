@@ -44,7 +44,7 @@ const FINGERPRINT_POLL: Duration = Duration::from_secs(3);
 const SETTINGS_SAVE_DELAY: Duration = Duration::from_millis(500);
 /// Upper bound on document files opened into the editor buffer to prevent
 /// unbounded memory use or main-loop stalls on huge non-Markdown files.
-const MAX_DOCUMENT_BYTES: u64 = 32 * 1024 * 1024;
+pub(crate) const MAX_DOCUMENT_BYTES: u64 = 32 * 1024 * 1024;
 const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(180);
 const PREVIEW_DEBOUNCE_LARGE: Duration = Duration::from_millis(260);
 const PREVIEW_DEBOUNCE_LINE_THRESHOLD: usize = 40;

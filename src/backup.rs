@@ -11,9 +11,50 @@ use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
-use std::io;
+use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Upper bound on per-process lock files, which store only a boot ID and start tick.
+const MAX_LOCK_BYTES: u64 = 4 * 1024;
+/// Upper bound on backup metadata `.toml` records read on startup.
+const MAX_BACKUP_RECORD_BYTES: u64 = 64 * 1024;
+#[cfg(target_os = "linux")]
+const O_NONBLOCK: i32 = 0o4000;
+
+fn read_regular_text(path: &Path, max_bytes: u64) -> io::Result<String> {
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.custom_flags(O_NONBLOCK);
+    }
+    let file = opts.open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} is not a regular file", path.display()),
+        ));
+    }
+    if meta.len() > max_bytes {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} exceeds {max_bytes} bytes", path.display()),
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} exceeds {max_bytes} bytes", path.display()),
+        ));
+    }
+    String::from_utf8(bytes).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
+}
 
 /// Metadata describing one backed-up document.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,7 +189,9 @@ fn ensure_private_dir(path: &Path) -> io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     if path.is_dir() {
         // Tighten a directory left world-readable by an older version.
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
+        if let Err(err) = fs::set_permissions(path, fs::Permissions::from_mode(0o700)) {
+            tracing::warn!("could not tighten permissions on {}: {err}", path.display());
+        }
         return Ok(());
     }
     fs::DirBuilder::new()
@@ -166,7 +209,12 @@ fn ensure_private_dir(path: &Path) -> io::Result<()> {
 #[cfg(unix)]
 fn set_file_private(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
-    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    if let Err(err) = fs::set_permissions(path, fs::Permissions::from_mode(0o600)) {
+        tracing::warn!(
+            "could not set private permissions on {}: {err}",
+            path.display()
+        );
+    }
 }
 
 #[cfg(not(unix))]
@@ -192,7 +240,7 @@ pub fn process_identity(pid: u32) -> Option<String> {
 /// runs as `pid` now rather than by one that crashed before the PID was reused. A lock
 /// that names no process, from an older version or a system without `/proc`, holds.
 pub fn lock_present(locks: &Path, pid: u32) -> bool {
-    fs::read_to_string(lock_path(locks, pid)).is_ok_and(|identity| {
+    read_regular_text(&lock_path(locks, pid), MAX_LOCK_BYTES).is_ok_and(|identity| {
         identity.is_empty() || process_identity(pid).as_deref() == Some(identity.as_str())
     })
 }
@@ -200,8 +248,26 @@ pub fn lock_present(locks: &Path, pid: u32) -> bool {
 pub fn create_lock(locks: &Path, pid: u32) -> io::Result<()> {
     ensure_private_dir(locks)?;
     let path = lock_path(locks, pid);
-    fs::write(&path, process_identity(pid).unwrap_or_default())?;
-    set_file_private(&path);
+    let identity = process_identity(pid).unwrap_or_default();
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(&path)?;
+    file.write_all(identity.as_bytes())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        if let Err(err) = file.set_permissions(fs::Permissions::from_mode(0o600)) {
+            tracing::warn!(
+                "could not set private permissions on {}: {err}",
+                path.display()
+            );
+        }
+    }
     Ok(())
 }
 
@@ -258,7 +324,7 @@ pub fn delete_backup(backups: &Path, id: &str) {
 }
 
 pub fn read_content(backups: &Path, id: &str) -> io::Result<String> {
-    fs::read_to_string(content_path(backups, id))
+    read_regular_text(&content_path(backups, id), crate::app::MAX_DOCUMENT_BYTES)
 }
 
 /// All readable backup records in `backups`. A missing directory yields an
@@ -273,7 +339,7 @@ pub fn list_records(backups: &Path) -> io::Result<Vec<BackupRecord>> {
     for entry in entries {
         let path = entry?.path();
         if path.extension().and_then(|ext| ext.to_str()) == Some("toml")
-            && let Ok(text) = fs::read_to_string(&path)
+            && let Ok(text) = read_regular_text(&path, MAX_BACKUP_RECORD_BYTES)
             && let Ok(record) = toml::from_str::<BackupRecord>(&text)
         {
             records.push(record);
