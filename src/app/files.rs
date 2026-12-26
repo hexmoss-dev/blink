@@ -346,8 +346,9 @@ impl BlinkApp {
                         let canonical = fs::canonicalize(&path_owned).ok();
                         let new_backup_id =
                             backup::backup_id_for_path(canonical.as_deref().unwrap_or(&path_owned));
-                        backup::delete_backup(&backups_dir, &old_backup_id);
-                        backup::delete_backup(&backups_dir, &new_backup_id);
+                        if old_backup_id != new_backup_id {
+                            backup::delete_backup(&backups_dir, &old_backup_id);
+                        }
                         Ok((fp, new_backup_id, canonical))
                     }
                     Err(err) => Err(err.to_string()),
@@ -399,11 +400,13 @@ impl BlinkApp {
                 );
                 let mut tab_win = None;
                 let mut cleanly_saved = false;
+                let mut old_backup_id = None;
                 if let Some((owner_win, tab)) = self.find_tab_mut(tab_id) {
                     if generation < tab.save_generation {
                         return;
                     }
-                    tab.backup_id = new_backup_id;
+                    old_backup_id = Some(tab.backup_id.clone());
+                    tab.backup_id.clone_from(&new_backup_id);
                     tab.last_backup_hash = None;
                     tab.set_path(Some(path.to_path_buf()), canonical);
                     tab.fingerprint = fp;
@@ -419,8 +422,24 @@ impl BlinkApp {
                 {
                     win.refresh_subtitles();
                 }
-                self.autosave_timers.remove(&tab_id);
-                self.backup_timers.remove(&tab_id);
+                if cleanly_saved {
+                    self.autosave_timers.remove(&tab_id);
+                    self.backup_timers.remove(&tab_id);
+                    let backups_dir = self.backups_dir.clone();
+                    self.sender
+                        .spawn_blocking(move || {
+                            if let Some(previous) = old_backup_id
+                                && previous != new_backup_id
+                            {
+                                backup::delete_backup(&backups_dir, &previous);
+                            }
+                            backup::delete_backup(&backups_dir, &new_backup_id);
+                            Msg::SettingsSaved(Ok(()))
+                        })
+                        .detach();
+                } else {
+                    self.schedule_background_persistence(tab_id);
+                }
                 self.settings_mut().record_recent_file(path);
                 self.save_settings();
                 self.refresh_folder_if_contains(path);

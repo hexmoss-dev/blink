@@ -155,6 +155,11 @@ impl BlinkApp {
         self.pending_io > 0
     }
 
+    #[cfg(test)]
+    pub fn has_backup_timer(&self, tab_id: u64) -> bool {
+        self.backup_timers.contains_key(&tab_id)
+    }
+
     fn settings_mut(&mut self) -> &mut Settings {
         Rc::make_mut(&mut self.settings)
     }
