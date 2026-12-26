@@ -23,6 +23,9 @@ use crate::math;
 /// else — notably `javascript:`, `data:`, `file:`, `vbscript:` — is rejected so
 /// exported documents cannot execute script when opened in a browser.
 fn is_safe_export_url(url: &str) -> bool {
+    if markdown::has_control_chars(url) {
+        return false;
+    }
     let url = url.trim();
     if url.is_empty() {
         return true;

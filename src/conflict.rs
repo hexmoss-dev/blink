@@ -5,13 +5,20 @@
 
 use std::fs;
 use std::io::{self, Write};
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Cap on the original filename prefix in temporary sibling names so the full
 /// temp name stays under Linux's 255-byte `NAME_MAX`.
 const MAX_TMP_PREFIX_BYTES: usize = 160;
 const MAX_SYMLINK_HOPS: usize = 40;
+/// Bounds temporary filename retries on `AlreadyExists` collisions.
+const MAX_TMP_ATTEMPTS: usize = 64;
+
+static TEMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Resolves `path` through existing and dangling symlinks so atomic renames
 /// write to the symlink's target instead of replacing the link itself.
@@ -94,10 +101,33 @@ impl FileFingerprint {
 /// is best-effort — the rename has already taken effect, so a flush failure does
 /// not roll it back.
 pub fn write_text_atomically(path: &Path, text: impl AsRef<[u8]>) -> io::Result<()> {
+    write_text_atomically_with_mode(path, text.as_ref(), false)
+}
+
+/// Writes `text` to `path` atomically and durably with owner-only (`0o600`)
+/// permissions from creation time.
+pub fn write_text_atomically_private(path: &Path, text: impl AsRef<[u8]>) -> io::Result<()> {
+    write_text_atomically_with_mode(path, text.as_ref(), true)
+}
+
+fn write_text_atomically_with_mode(path: &Path, text: &[u8], private: bool) -> io::Result<()> {
     // Write through a symbolic link (even a dangling one) rather than over it:
     // renaming onto the link would replace it with a regular file.
     let target = resolve_write_target(path)?;
     let path = target.as_path();
+    let existing_perms = match fs::metadata(path) {
+        Ok(meta) => {
+            if !meta.is_file() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "refusing to replace a non-regular file",
+                ));
+            }
+            Some(meta.permissions())
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err),
+    };
     let directory = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -111,35 +141,29 @@ pub fn write_text_atomically(path: &Path, text: impl AsRef<[u8]>) -> io::Result<
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or_default();
-    let tmp_path = directory.join(format!(
-        ".{}.blink-tmp-{}-{}",
-        prefix,
-        std::process::id(),
-        suffix
-    ));
 
+    let (mut file, tmp_path) =
+        create_temp_sibling(directory, prefix, suffix, private, existing_perms.as_ref())?;
     let write_result = (|| {
-        // `create_new` refuses to open a pre-existing path or follow a planted
-        // symlink at `tmp_path`; the pid+nanos suffix makes a legitimate
-        // collision effectively impossible, so this only rejects an attack.
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp_path)?;
-        file.write_all(text.as_ref())?;
+        #[cfg(unix)]
+        if private {
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        } else if let Some(perms) = existing_perms {
+            file.set_permissions(perms)?;
+        }
+        #[cfg(not(unix))]
+        if let Some(perms) = existing_perms {
+            file.set_permissions(perms)?;
+        }
+        file.write_all(text)?;
         file.sync_all()
     })();
     if let Err(err) = write_result {
+        drop(file);
         let _ = fs::remove_file(&tmp_path);
         return Err(err);
     }
-
-    if let Ok(metadata) = fs::metadata(path)
-        && let Err(err) = fs::set_permissions(&tmp_path, metadata.permissions())
-    {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(err);
-    }
+    drop(file);
 
     if let Err(err) = fs::rename(&tmp_path, path) {
         let _ = fs::remove_file(&tmp_path);
@@ -152,6 +176,41 @@ pub fn write_text_atomically(path: &Path, text: impl AsRef<[u8]>) -> io::Result<
     }
 
     Ok(())
+}
+
+fn create_temp_sibling(
+    directory: &Path,
+    prefix: &str,
+    suffix: u128,
+    private: bool,
+    existing_perms: Option<&fs::Permissions>,
+) -> io::Result<(fs::File, PathBuf)> {
+    let pid = std::process::id();
+    #[cfg(unix)]
+    let open_private =
+        private || existing_perms.is_some_and(|perms| perms.mode().trailing_zeros() >= 6);
+    #[cfg(not(unix))]
+    let _ = (private, existing_perms);
+
+    for _ in 0..MAX_TMP_ATTEMPTS {
+        let seq = TEMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = directory.join(format!(".{prefix}.blink-tmp-{pid}-{suffix}-{seq}"));
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        if open_private {
+            options.mode(0o600);
+        }
+        match options.open(&tmp_path) {
+            Ok(file) => return Ok((file, tmp_path)),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "exhausted temporary file names",
+    ))
 }
 
 /// Result of an autosave that first checks for an external change.

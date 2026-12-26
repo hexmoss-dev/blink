@@ -237,3 +237,28 @@ fn atomic_write_handles_long_filename_and_dangling_symlink() {
 
     let _ = fs::remove_dir_all(dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn atomic_write_rejects_non_regular_fifo_target() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::process::Command;
+
+    let dir = unique_dir("non-regular-target");
+    let fifo = dir.join("pipe.md");
+    let status = Command::new("mkfifo").arg(&fifo).status().unwrap();
+    assert!(status.success(), "mkfifo failed");
+
+    let err = write_text_atomically(&fifo, "content")
+        .expect_err("atomic write must reject non-regular FIFO target");
+    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+
+    let secret = dir.join("secret.md");
+    write_text_atomically_private(&secret, "private body").unwrap();
+    let mode = fs::metadata(&secret).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    write_text_atomically_private(&secret, "updated private").unwrap();
+    let mode_after = fs::metadata(&secret).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode_after, 0o600);
+    let _ = fs::remove_dir_all(dir);
+}

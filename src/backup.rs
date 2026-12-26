@@ -6,7 +6,7 @@
 //! it, distinguishes a crashed session's orphaned backup from one owned by another
 //! running instance. UI-independent logic; synchronous IO.
 
-use crate::conflict::write_text_atomically;
+use crate::conflict::write_text_atomically_private;
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
@@ -205,21 +205,6 @@ fn ensure_private_dir(path: &Path) -> io::Result<()> {
     fs::create_dir_all(path)
 }
 
-/// Restrict an already-written file to owner-only (best effort).
-#[cfg(unix)]
-fn set_file_private(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    if let Err(err) = fs::set_permissions(path, fs::Permissions::from_mode(0o600)) {
-        tracing::warn!(
-            "could not set private permissions on {}: {err}",
-            path.display()
-        );
-    }
-}
-
-#[cfg(not(unix))]
-fn set_file_private(_path: &Path) {}
-
 pub fn lock_path(locks: &Path, pid: u32) -> PathBuf {
     locks.join(format!("{pid}.lock"))
 }
@@ -308,13 +293,11 @@ fn record_path(backups: &Path, id: &str) -> PathBuf {
 pub fn write_backup(backups: &Path, record: &BackupRecord, content: &str) -> io::Result<()> {
     ensure_private_dir(backups)?;
     let content_p = content_path(backups, &record.backup_id);
-    write_text_atomically(&content_p, content)?;
-    set_file_private(&content_p);
+    write_text_atomically_private(&content_p, content)?;
     let toml_str =
         toml::to_string(record).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
     let record_p = record_path(backups, &record.backup_id);
-    write_text_atomically(&record_p, &toml_str)?;
-    set_file_private(&record_p);
+    write_text_atomically_private(&record_p, &toml_str)?;
     Ok(())
 }
 
