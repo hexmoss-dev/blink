@@ -25,7 +25,8 @@ const MAX_SVG_DIMENSION: u32 = 16_384;
 const LOADER_HEADER_BYTES: usize = 12;
 const LOADER_NAME: &str = "meridian-picture-loader";
 const FLATPAK_LIBEXECDIR: &str = "/app/libexec";
-const DEFAULT_LIBEXECDIR: &str = "/usr/libexec";
+const COMPILED_LIBEXECDIR: Option<&str> = option_env!("LIBEXECDIR");
+const FALLBACK_LIBEXECDIRS: &[&str] = &["/usr/libexec", "/usr/lib", "/usr/lib/meridian"];
 #[cfg(target_os = "linux")]
 const O_NONBLOCK: i32 = 0o4000;
 
@@ -626,27 +627,49 @@ fn find_picture_loader() -> Option<PathBuf> {
         let candidate = PathBuf::from(override_path);
         return is_executable_file(&candidate).then_some(candidate);
     }
+    let mut libexec_dirs: Vec<&Path> = Vec::with_capacity(FALLBACK_LIBEXECDIRS.len() + 2);
     if Path::new("/.flatpak-info").exists() {
-        let candidate = Path::new(FLATPAK_LIBEXECDIR).join(LOADER_NAME);
-        if is_executable_file(&candidate) {
-            return Some(candidate);
+        libexec_dirs.push(Path::new(FLATPAK_LIBEXECDIR));
+    }
+    if let Some(compiled) = COMPILED_LIBEXECDIR
+        && !compiled.is_empty()
+    {
+        libexec_dirs.push(Path::new(compiled));
+    }
+    for dir in FALLBACK_LIBEXECDIRS {
+        let path = Path::new(dir);
+        if !libexec_dirs.contains(&path) {
+            libexec_dirs.push(path);
         }
     }
-    let libexec = Path::new(DEFAULT_LIBEXECDIR).join(LOADER_NAME);
-    if is_executable_file(&libexec) {
-        return Some(libexec);
-    }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
+    let exe_path = std::env::current_exe().ok();
+    let exe_dir = exe_path.as_deref().and_then(Path::parent);
+    let euid = fs::metadata("/proc/self").ok().map(|meta| meta.uid());
+    let path_env = std::env::var_os("PATH");
+    find_picture_loader_in(&libexec_dirs, exe_dir, path_env.as_deref(), euid)
+}
+
+fn find_picture_loader_in(
+    libexec_dirs: &[&Path],
+    exe_dir: Option<&Path>,
+    path_env: Option<&std::ffi::OsStr>,
+    euid: Option<u32>,
+) -> Option<PathBuf> {
+    for dir in libexec_dirs {
         let candidate = dir.join(LOADER_NAME);
         if is_executable_file(&candidate) {
             return Some(candidate);
         }
     }
-    let euid = fs::metadata("/proc/self").ok()?.uid();
-    let path_env = std::env::var_os("PATH")?;
-    std::env::split_paths(&path_env)
+    if let Some(dir) = exe_dir {
+        let candidate = dir.join(LOADER_NAME);
+        if is_executable_file(&candidate) {
+            return Some(candidate);
+        }
+    }
+    let euid = euid?;
+    let path_env = path_env?;
+    std::env::split_paths(path_env)
         .filter(|dir| dir.is_absolute() && is_trusted_dir(dir, euid))
         .map(|dir| dir.join(LOADER_NAME))
         .find(|candidate| is_executable_file(candidate))
