@@ -33,6 +33,7 @@ BuildRequires:  pkgconfig(xkbcommon)
 
 # Blink runs in a Meridian session; ash loads libvulkan.so.1 dynamically at run time.
 Requires:       meridian
+Requires:       meridian-picture-loader%{?_isa}
 Requires:       vulkan-loader%{?_isa}
 Requires:       hicolor-icon-theme
 
