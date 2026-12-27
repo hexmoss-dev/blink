@@ -146,3 +146,56 @@ fn incremental_forward_scroll_matches_cold_and_skips_overlapping_lines() {
     assert!(hl.cache.borrow().parsed_lines - before < 32);
     assert_window_matches_cold(&hl, &buffer, 56..96, true);
 }
+
+#[test]
+fn inline_scanner_bounds_overlong_lines_and_handles_unclosed_delimiters() {
+    let hl = MarkdownHighlighter::new();
+    let overlong = format!("**{}**", "a".repeat(20_000));
+    let buffer = CodeBuffer::from_str(&overlong);
+    hl.prepare(&buffer, 0..1, false);
+    assert_eq!(hl.highlight_line(0, &overlong, false), Vec::new());
+
+    let unclosed = format!(
+        "{} {} {} {} {}",
+        "$a ".repeat(400),
+        "_b ".repeat(400),
+        "*c ".repeat(400),
+        "[d ".repeat(400),
+        "`e ".repeat(400)
+    );
+    let buf_unclosed = CodeBuffer::from_str(&unclosed);
+    hl.prepare(&buf_unclosed, 0..1, false);
+    assert!(hl.highlight_line(0, &unclosed, false).len() <= 2000);
+}
+
+#[test]
+fn single_line_prose_edit_converges_after_one_line_and_scroll_overscan_hits() {
+    use std::fmt::Write;
+    let mut src = String::new();
+    for idx in 0..100 {
+        let _ = writeln!(src, "Paragraph line {idx} with **bold**.");
+    }
+    let mut buffer = CodeBuffer::from_str(&src);
+    let hl = MarkdownHighlighter::new();
+
+    hl.prepare(&buffer, 0..60, false);
+    let before = hl.cache.borrow().parsed_lines;
+    let gen_before = hl.generation();
+
+    buffer.set_cursor(25, 0);
+    buffer.insert("edit ");
+    hl.prepare(&buffer, 0..60, false);
+    assert_eq!(
+        hl.cache.borrow().parsed_lines - before,
+        1,
+        "same-line-count prose edit must converge after parsing 1 line"
+    );
+    assert_eq!(hl.generation(), gen_before);
+    assert_window_matches_cold(&hl, &buffer, 0..60, false);
+
+    // Scroll down 1 line then back up 1 line: overscan keeps the return free.
+    hl.prepare(&buffer, 1..61, false);
+    let before_up = hl.cache.borrow().parsed_lines;
+    hl.prepare(&buffer, 0..60, false);
+    assert_eq!(hl.cache.borrow().parsed_lines - before_up, 0);
+}

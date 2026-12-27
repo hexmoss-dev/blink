@@ -238,23 +238,28 @@ impl MarkdownHighlighter {
         visible: Range<usize>,
         dark_mode: bool,
     ) -> bool {
-        let prev_start = cache.window_start;
-        let prev_spans = std::mem::take(&mut cache.window_spans);
+        let mut prev = cache.take_window();
         let prev_line_count = cache.line_count;
         let prev_versions_len = cache.line_versions.len();
         let line_count = buffer.line_count();
 
         let dirty_from = cache.first_dirty_line(buffer, visible.end);
-        let anchor_idx = cache.rewind_for_edit(dirty_from, visible.start);
-        cache.line_versions.truncate(dirty_from);
         cache.buffer_version = buffer.version();
         cache.line_count = line_count;
+        if prev_line_count == line_count
+            && let Some(downstream) =
+                cache.try_converging_edit(buffer, visible.clone(), dirty_from, &mut prev, dark_mode)
+        {
+            return downstream;
+        }
+        let anchor_idx = cache.rewind_for_edit(dirty_from, visible.start);
+        cache.line_versions.truncate(dirty_from);
         cache.advance_window(buffer, anchor_idx, visible.clone(), dark_mode);
 
         prev_line_count != line_count
             || (dirty_from + 1 >= visible.end && prev_versions_len > visible.end)
             || (dirty_from < prev_versions_len
-                && cache.downstream_spans_changed(dirty_from, prev_start, &prev_spans))
+                && cache.downstream_spans_changed(dirty_from, prev.start, &prev.spans))
     }
 }
 
@@ -305,7 +310,15 @@ impl SyntaxHighlighter for MarkdownHighlighter {
         }
         let mut state = BlockState::Normal;
         let mut buf = String::new();
-        highlight_markdown_line(line_text, &mut buf, &mut state, dark_mode, true)
+        let mut hl_state = None;
+        highlight_markdown_line(
+            line_text,
+            &mut buf,
+            &mut state,
+            &mut hl_state,
+            dark_mode,
+            true,
+        )
     }
 }
 
