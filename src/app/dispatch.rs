@@ -556,9 +556,9 @@ impl BlinkApp {
             Msg::FolderScanned {
                 win_id,
                 root,
-                listing,
+                result,
                 refresh_only,
-            } => self.finish_folder_scanned(win_id, root, listing, refresh_only),
+            } => self.finish_folder_scanned(win_id, root, result, refresh_only),
             Msg::Save(win_id) => self.save_active(win_id, false),
             Msg::OverwriteDisk(win_id) => self.save_active(win_id, true),
             Msg::PromptSaveAs(win_id) => {

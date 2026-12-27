@@ -51,6 +51,13 @@ pub struct PolledConflict {
     pub conflict: DiskConflict,
 }
 
+/// Failure reported when scanning a folder for the sidebar.
+#[derive(Clone, Debug)]
+pub enum FolderOpenError {
+    Missing,
+    Unreadable(String),
+}
+
 /// Messages processed by [`BlinkApp`].
 #[derive(Clone, Debug)]
 pub enum Msg {
@@ -105,7 +112,7 @@ pub enum Msg {
     FolderScanned {
         win_id: u64,
         root: PathBuf,
-        listing: Option<folder::Listing>,
+        result: Result<folder::Listing, FolderOpenError>,
         refresh_only: bool,
     },
     Save(u64),

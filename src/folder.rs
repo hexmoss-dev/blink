@@ -2,7 +2,8 @@
 //! lists them. Pure UI-independent logic; synchronous IO.
 
 use std::cmp::Ordering;
-use std::fs;
+use std::fs::{self, ReadDir};
+use std::io;
 use std::path::{Path, PathBuf};
 
 /// The most files a listing holds. A folder with more, a home folder opened by mistake,
@@ -71,24 +72,40 @@ impl Listing {
 
 /// The Markdown files in `root` and below it, and the folders that lead to them. Hidden
 /// files and folders are left out, and so are folders reached through a symbolic link,
-/// which could lead back up; a link to a file is listed. Folders that cannot be read are
-/// passed over.
-pub fn scan(root: &Path, max_files: usize) -> Listing {
-    scan_bounded(root, max_files, MAX_FOLDERS)
+/// which could lead back up; a link to a file is listed. Unreadable subdirectories are
+/// skipped, while failing to read `root` itself returns an error.
+pub fn scan_checked(root: &Path, max_files: usize) -> io::Result<Listing> {
+    scan_checked_bounded(root, max_files, MAX_FOLDERS)
 }
 
-pub fn scan_bounded(root: &Path, max_files: usize, max_folders: usize) -> Listing {
+fn scan_checked_bounded(root: &Path, max_files: usize, max_folders: usize) -> io::Result<Listing> {
+    let read = fs::read_dir(root)?;
     let mut listing = Listing::default();
+    if max_folders == 0 {
+        listing.truncated = true;
+        return Ok(listing);
+    }
     let mut count = 0;
-    listing.entries = scan_folder(
+    listing.entries = scan_folder_read(
         root,
+        read,
         max_files,
         max_folders,
         &mut count,
         &mut listing.truncated,
         &mut listing.folders,
     );
-    listing
+    Ok(listing)
+}
+
+#[cfg(test)]
+pub fn scan(root: &Path, max_files: usize) -> Listing {
+    scan_checked(root, max_files).unwrap_or_default()
+}
+
+#[cfg(test)]
+pub fn scan_bounded(root: &Path, max_files: usize, max_folders: usize) -> Listing {
+    scan_checked_bounded(root, max_files, max_folders).unwrap_or_default()
 }
 
 fn scan_folder(
@@ -106,6 +123,26 @@ fn scan_folder(
     let Ok(read) = fs::read_dir(folder) else {
         return Vec::new();
     };
+    scan_folder_read(
+        folder,
+        read,
+        max_files,
+        max_folders,
+        count,
+        truncated,
+        folders,
+    )
+}
+
+fn scan_folder_read(
+    folder: &Path,
+    read: ReadDir,
+    max_files: usize,
+    max_folders: usize,
+    count: &mut usize,
+    truncated: &mut bool,
+    folders: &mut Vec<PathBuf>,
+) -> Vec<Entry> {
     folders.push(folder.to_owned());
     let mut found: Vec<(String, PathBuf, bool)> = read
         .flatten()
