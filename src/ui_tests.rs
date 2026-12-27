@@ -12,11 +12,13 @@ use meridian_toolkit::{App, CodePos, DragPhase, OpenTarget, WindowState, testing
 use crate::{
     app::{
         BlinkApp, MAIN_WINDOW,
-        message::{AutosaveResult, ExportError, Msg, PolledConflict, SettingsSaveError},
+        message::{
+            AutosaveResult, ExportError, FolderOpenError, Msg, PolledConflict, SettingsSaveError,
+        },
     },
     conflict::FileFingerprint,
     doc::{DiskConflict, ViewMode},
-    markdown,
+    folder, markdown,
 };
 
 fn unique_test_dir(tag: &str) -> PathBuf {
@@ -1936,6 +1938,108 @@ fn overlapping_fingerprint_polls_do_not_pile_up_and_live_conflict_still_flags() 
     assert_eq!(
         app.main_window.active().unwrap().disk_conflict,
         Some(DiskConflict::ModifiedExternally)
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn unreadable_folder_shows_error_toast_and_keeps_sidebar_closed() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (mut driver, dir) = new_driver("unreadable-folder");
+    let file_not_dir = dir.join("not-a-dir.md");
+    fs::write(&file_not_dir, "hi").unwrap();
+    assert!(
+        folder::scan_checked(&file_not_dir, folder::MAX_FILES).is_err(),
+        "scan_checked must return an error when reading root fails"
+    );
+
+    let locked = dir.join("locked");
+    fs::create_dir_all(&locked).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let expected_toast = if let Err(error) = fs::read_dir(&locked) {
+        open_folder(&mut driver, MAIN_WINDOW, locked.clone());
+        crate::tr!(
+            "error-open-file",
+            name = locked.display().to_string(),
+            reason = error.to_string()
+        )
+    } else {
+        // Privileged environments with CAP_DAC_OVERRIDE bypass mode 000 on read_dir.
+        driver.send(Msg::FolderScanned {
+            win_id: MAIN_WINDOW,
+            root: locked.clone(),
+            result: Err(FolderOpenError::Unreadable("permission denied".to_owned())),
+            refresh_only: false,
+        });
+        crate::tr!(
+            "error-open-file",
+            name = locked.display().to_string(),
+            reason = "permission denied"
+        )
+    };
+
+    let sidebar_open = driver.with(|app| app.main_window.sidebar_open);
+    let recorded_recent = driver.with(|app| app.settings.recent_folders.contains(&locked));
+    let showed_error = driver.shows(&expected_toast);
+
+    let _ = fs::set_permissions(&locked, fs::Permissions::from_mode(0o700));
+    let _ = fs::remove_dir_all(dir);
+
+    assert!(
+        showed_error,
+        "unreadable folder must surface an error toast naming the folder"
+    );
+    assert!(
+        !sidebar_open,
+        "unreadable folder must not open sidebar with No Markdown Files"
+    );
+    assert!(
+        !recorded_recent,
+        "unreadable folder must not be saved to recent_folders"
+    );
+}
+
+#[test]
+fn folder_search_escape_clears_query_and_find_shift_enter_steps_backward() {
+    let (mut driver, dir) = new_driver("search-keys");
+    let folder = dir.join("notes");
+    fs::create_dir_all(&folder).unwrap();
+    let doc = folder.join("alpha.md");
+    fs::write(&doc, "needle one\nneedle two\nneedle three\n").unwrap();
+
+    open_folder(&mut driver, MAIN_WINDOW, folder);
+    driver.type_into_key(("folder-search", MAIN_WINDOW), "alp");
+    assert_eq!(
+        driver.with(|app| app.main_window.folder.as_ref().unwrap().search.clone()),
+        "alp"
+    );
+    driver.focus("Search Files");
+    driver.shortcut("Escape");
+    assert_eq!(
+        driver.with(|app| app.main_window.folder.as_ref().unwrap().search.clone()),
+        "",
+        "Escape inside non-empty folder search must clear the filter query"
+    );
+
+    open_file(&mut driver, MAIN_WINDOW, doc, false);
+    driver.send(Msg::SetViewMode(MAIN_WINDOW, ViewMode::Source));
+    driver.send(Msg::OpenFind(MAIN_WINDOW));
+    driver.type_into_key(("find-entry", MAIN_WINDOW), "needle");
+    driver.focus("Search");
+    driver.shortcut("Return");
+    assert_eq!(
+        driver.with(|app| app.main_window.active().unwrap().search.source_active),
+        Some(1),
+        "Enter in find entry must step to next match"
+    );
+    driver.shortcut("<Shift>Return");
+    assert_eq!(
+        driver.with(|app| app.main_window.active().unwrap().search.source_active),
+        Some(0),
+        "Shift+Enter in find entry must step to previous match"
     );
 
     let _ = fs::remove_dir_all(dir);
