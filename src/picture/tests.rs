@@ -107,3 +107,53 @@ fn truncated_heif_with_huge_meta_box_returns_none_without_panicking() {
     assert_eq!(dimensions(&path), None);
     let _ = fs::remove_file(&path);
 }
+
+#[test]
+fn find_picture_loader_probes_fallback_libexec_dirs_and_exe_sibling() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    assert!(FALLBACK_LIBEXECDIRS.contains(&"/usr/libexec"));
+    assert!(FALLBACK_LIBEXECDIRS.contains(&"/usr/lib"));
+    assert!(FALLBACK_LIBEXECDIRS.contains(&"/usr/lib/meridian"));
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("time")
+        .as_nanos();
+    let dir = TempDir(
+        std::env::temp_dir().join(format!("blink-loader-probe-{}-{nanos}", std::process::id())),
+    );
+    let libexec = dir.0.join("libexec");
+    let usr_lib = dir.0.join("usr-lib");
+    let exe_dir = dir.0.join("bin");
+    fs::create_dir_all(&libexec).expect("libexec");
+    fs::create_dir_all(&usr_lib).expect("usr-lib");
+    fs::create_dir_all(&exe_dir).expect("bin");
+
+    // Non-executable file in first dir is skipped in favor of executable in fallback dir.
+    let non_exec = libexec.join(LOADER_NAME);
+    fs::write(&non_exec, b"#!/bin/sh\n").expect("write non-exec");
+    fs::set_permissions(&non_exec, fs::Permissions::from_mode(0o644)).expect("chmod 644");
+
+    let fallback_bin = usr_lib.join(LOADER_NAME);
+    fs::write(&fallback_bin, b"#!/bin/sh\n").expect("write fallback");
+    fs::set_permissions(&fallback_bin, fs::Permissions::from_mode(0o755)).expect("chmod 755");
+
+    let found = find_picture_loader_in(&[&libexec, &usr_lib], Some(&exe_dir), None, None);
+    assert_eq!(found, Some(fallback_bin));
+
+    // Falls back to sibling next to executable when libexec dirs are empty.
+    let sibling = exe_dir.join(LOADER_NAME);
+    fs::write(&sibling, b"#!/bin/sh\n").expect("write sibling");
+    fs::set_permissions(&sibling, fs::Permissions::from_mode(0o755)).expect("chmod 755");
+    let found_sibling = find_picture_loader_in(&[&libexec], Some(&exe_dir), None, None);
+    assert_eq!(found_sibling, Some(sibling));
+}
