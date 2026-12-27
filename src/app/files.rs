@@ -100,13 +100,17 @@ impl BlinkApp {
         self.pending_io += 1;
         self.sender
             .spawn_blocking(move || {
-                let listing = root
-                    .is_dir()
-                    .then(|| folder::scan(&root, folder::MAX_FILES));
+                let result = if root.is_dir() {
+                    folder::scan_checked(&root, folder::MAX_FILES).map_err(|error| {
+                        super::message::FolderOpenError::Unreadable(error.to_string())
+                    })
+                } else {
+                    Err(super::message::FolderOpenError::Missing)
+                };
                 Msg::FolderScanned {
                     win_id,
                     root,
-                    listing,
+                    result,
                     refresh_only,
                 }
             })
@@ -117,16 +121,29 @@ impl BlinkApp {
         &mut self,
         win_id: u64,
         root: PathBuf,
-        listing: Option<folder::Listing>,
+        result: Result<folder::Listing, super::message::FolderOpenError>,
         refresh_only: bool,
     ) {
         self.pending_io = self.pending_io.saturating_sub(1);
-        let Some(listing) = listing else {
-            if !refresh_only {
-                let name = root.display().to_string();
-                self.toast_win(win_id, crate::tr!("folder-missing", name = name));
+        let listing = match result {
+            Ok(listing) => listing,
+            Err(super::message::FolderOpenError::Missing) => {
+                if !refresh_only {
+                    let name = root.display().to_string();
+                    self.toast_win(win_id, crate::tr!("folder-missing", name = name));
+                }
+                return;
             }
-            return;
+            Err(super::message::FolderOpenError::Unreadable(reason)) => {
+                if !refresh_only {
+                    let name = root.display().to_string();
+                    self.toast_win(
+                        win_id,
+                        crate::tr!("error-open-file", name = name, reason = reason),
+                    );
+                }
+                return;
+            }
         };
         if refresh_only {
             if let Some(win) = self.window_mut(win_id)
