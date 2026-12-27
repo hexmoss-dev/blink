@@ -8,7 +8,11 @@ use syntect::{
 
 use super::{SYNTAX_SET, cached_highlighter, resolve_syntax};
 
-#[derive(Clone, Default)]
+/// Caps per-line prose and syntect highlighting so multi-megabyte minified
+/// lines do not stall the UI thread.
+const MAX_HIGHLIGHT_LINE_BYTES: usize = 16 * 1024;
+
+#[derive(Clone, Default, PartialEq, Eq)]
 pub(super) enum BlockState {
     #[default]
     Normal,
@@ -126,13 +130,18 @@ pub(super) fn highlight_markdown_line(
     line: &str,
     with_nl: &mut String,
     state: &mut BlockState,
+    hl_state: &mut Option<HighlightState>,
     dark_mode: bool,
     collect_spans: bool,
 ) -> Vec<CodeSpan> {
     let palette = palette_for(dark_mode);
     match state {
-        BlockState::Normal => highlight_normal_line(line, state, palette, collect_spans),
+        BlockState::Normal => {
+            *hl_state = None;
+            highlight_normal_line(line, state, palette, collect_spans)
+        }
         BlockState::MathBlock => {
+            *hl_state = None;
             if line.trim() == "$$" {
                 *state = BlockState::Normal;
             }
@@ -143,6 +152,7 @@ pub(super) fn highlight_markdown_line(
             }
         }
         BlockState::FencePlain { marker, len } => {
+            *hl_state = None;
             if is_fence_close(line, *marker, *len) {
                 *state = BlockState::Normal;
                 return if collect_spans && !line.is_empty() {
@@ -165,13 +175,22 @@ pub(super) fn highlight_markdown_line(
         } => {
             if is_fence_close(line, *marker, *len) {
                 *state = BlockState::Normal;
+                *hl_state = None;
                 return if collect_spans && !line.is_empty() {
                     vec![CodeSpan::new(0..line.len()).color(palette.fence)]
                 } else {
                     Vec::new()
                 };
             }
-            highlight_syntect_line(line, with_nl, parse, scopes, dark_mode, collect_spans)
+            highlight_syntect_line(
+                line,
+                with_nl,
+                parse,
+                scopes,
+                hl_state,
+                dark_mode,
+                collect_spans,
+            )
         }
     }
 }
@@ -213,6 +232,9 @@ fn highlight_normal_line(
 }
 
 fn scan_markdown_prose(line: &str, palette: &MarkdownPalette) -> Vec<CodeSpan> {
+    if line.len() > MAX_HIGHLIGHT_LINE_BYTES {
+        return Vec::new();
+    }
     let bytes = line.as_bytes();
     let indent = leading_spaces(bytes);
     if indent <= 3 && indent < bytes.len() && bytes[indent] == b'#' {
@@ -288,16 +310,41 @@ fn scan_list_marker(bytes: &[u8], pos: usize) -> Option<usize> {
     None
 }
 
+#[derive(Default)]
+struct InlineMissMask(u16);
+
+impl InlineMissMask {
+    const SINGLE_TICK: u16 = 1 << 0;
+    const SINGLE_DOLLAR: u16 = 1 << 1;
+    const DOUBLE_DOLLAR: u16 = 1 << 2;
+    const CLOSE_BRACKET: u16 = 1 << 3;
+    const CLOSE_PAREN: u16 = 1 << 4;
+    const STAR: u16 = 1 << 5;
+    const DOUBLE_STAR: u16 = 1 << 6;
+    const UNDERSCORE: u16 = 1 << 7;
+    const DOUBLE_UNDERSCORE: u16 = 1 << 8;
+    const DOUBLE_TILDE: u16 = 1 << 9;
+
+    fn has(&self, bit: u16) -> bool {
+        (self.0 & bit) != 0
+    }
+
+    fn set(&mut self, bit: u16) {
+        self.0 |= bit;
+    }
+}
+
 fn scan_inline(line: &str, mut pos: usize, palette: &MarkdownPalette, spans: &mut Vec<CodeSpan>) {
     let bytes = line.as_bytes();
     let len = bytes.len();
+    let mut miss = InlineMissMask::default();
     while pos < len {
         match bytes[pos] {
             b'\\' => pos = (pos + 2).min(len),
-            b'`' => pos = scan_code_span(bytes, pos, palette, spans),
-            b'$' => pos = scan_math_span(bytes, pos, palette, spans),
-            b'[' | b'!' => pos = scan_link_span(bytes, pos, palette, spans),
-            b'*' | b'_' | b'~' => pos = scan_delim_span(bytes, pos, palette, spans),
+            b'`' => pos = scan_code_span(bytes, pos, palette, spans, &mut miss),
+            b'$' => pos = scan_math_span(bytes, pos, palette, spans, &mut miss),
+            b'[' | b'!' => pos = scan_link_span(bytes, pos, palette, spans, &mut miss),
+            b'*' | b'_' | b'~' => pos = scan_delim_span(bytes, pos, palette, spans, &mut miss),
             _ => pos += 1,
         }
     }
@@ -308,8 +355,12 @@ fn scan_code_span(
     start: usize,
     palette: &MarkdownPalette,
     spans: &mut Vec<CodeSpan>,
+    miss: &mut InlineMissMask,
 ) -> usize {
     let ticks = bytes[start..].iter().take_while(|&&b| b == b'`').count();
+    if ticks == 1 && miss.has(InlineMissMask::SINGLE_TICK) {
+        return start + 1;
+    }
     let mut cur = start + ticks;
     while cur < bytes.len() {
         if bytes[cur] == b'`' {
@@ -324,6 +375,9 @@ fn scan_code_span(
             cur += 1;
         }
     }
+    if ticks == 1 {
+        miss.set(InlineMissMask::SINGLE_TICK);
+    }
     start + ticks
 }
 
@@ -332,9 +386,18 @@ fn scan_math_span(
     start: usize,
     palette: &MarkdownPalette,
     spans: &mut Vec<CodeSpan>,
+    miss: &mut InlineMissMask,
 ) -> usize {
     let double = bytes.get(start + 1) == Some(&b'$');
     let delim = if double { 2 } else { 1 };
+    let bit = if double {
+        InlineMissMask::DOUBLE_DOLLAR
+    } else {
+        InlineMissMask::SINGLE_DOLLAR
+    };
+    if miss.has(bit) || miss.has(InlineMissMask::SINGLE_DOLLAR) {
+        return start + delim;
+    }
     let mut cur = start + delim;
     while cur < bytes.len() {
         if bytes[cur] == b'\\' {
@@ -348,6 +411,7 @@ fn scan_math_span(
         }
         cur += 1;
     }
+    miss.set(bit);
     start + delim
 }
 
@@ -356,6 +420,7 @@ fn scan_link_span(
     start: usize,
     palette: &MarkdownPalette,
     spans: &mut Vec<CodeSpan>,
+    miss: &mut InlineMissMask,
 ) -> usize {
     let open_bracket = if bytes[start] == b'!' {
         if bytes.get(start + 1) != Some(&b'[') {
@@ -365,14 +430,22 @@ fn scan_link_span(
     } else {
         start
     };
+    if miss.has(InlineMissMask::CLOSE_BRACKET) {
+        return open_bracket + 1;
+    }
     let Some(rel_close) = bytes[open_bracket + 1..].iter().position(|&b| b == b']') else {
+        miss.set(InlineMissMask::CLOSE_BRACKET);
         return open_bracket + 1;
     };
     let close_bracket = open_bracket + 1 + rel_close;
     if bytes.get(close_bracket + 1) != Some(&b'(') {
         return open_bracket + 1;
     }
+    if miss.has(InlineMissMask::CLOSE_PAREN) {
+        return open_bracket + 1;
+    }
     let Some(rel_paren) = bytes[close_bracket + 2..].iter().position(|&b| b == b')') else {
+        miss.set(InlineMissMask::CLOSE_PAREN);
         return open_bracket + 1;
     };
     let close_paren = close_bracket + 2 + rel_paren;
@@ -390,12 +463,23 @@ fn scan_delim_span(
     start: usize,
     palette: &MarkdownPalette,
     spans: &mut Vec<CodeSpan>,
+    miss: &mut InlineMissMask,
 ) -> usize {
     let ch = bytes[start];
     let doubled = bytes.get(start + 1) == Some(&ch);
     let width = if doubled { 2 } else { 1 };
     if ch == b'~' && !doubled {
         return start + 1;
+    }
+    let bit = match (ch, doubled) {
+        (b'*', false) => InlineMissMask::STAR,
+        (b'*', true) => InlineMissMask::DOUBLE_STAR,
+        (b'_', false) => InlineMissMask::UNDERSCORE,
+        (b'_', true) => InlineMissMask::DOUBLE_UNDERSCORE,
+        _ => InlineMissMask::DOUBLE_TILDE,
+    };
+    if miss.has(bit) {
+        return start + width;
     }
     let mut cur = start + width;
     if cur >= bytes.len() || bytes[cur] == b' ' {
@@ -420,6 +504,7 @@ fn scan_delim_span(
         }
         cur += 1;
     }
+    miss.set(bit);
     start + width
 }
 
@@ -448,9 +533,13 @@ fn highlight_syntect_line(
     with_nl: &mut String,
     parse: &mut ParseState,
     scopes: &mut ScopeStack,
+    hl_state: &mut Option<HighlightState>,
     dark_mode: bool,
     collect_spans: bool,
 ) -> Vec<CodeSpan> {
+    if line_text.len() > MAX_HIGHLIGHT_LINE_BYTES {
+        return Vec::new();
+    }
     with_nl.clear();
     with_nl.push_str(line_text);
     with_nl.push('\n');
@@ -458,15 +547,15 @@ fn highlight_syntect_line(
         return Vec::new();
     };
     if !collect_spans {
+        *hl_state = None;
         for (_, op) in ops {
             let _ = scopes.apply(&op);
         }
         return Vec::new();
     }
     let highlighter = cached_highlighter(dark_mode);
-    let mut hl_state = HighlightState::new(highlighter, scopes.clone());
-    let iter =
-        syntect::highlighting::HighlightIterator::new(&mut hl_state, &ops, with_nl, highlighter);
+    let active = hl_state.get_or_insert_with(|| HighlightState::new(highlighter, scopes.clone()));
+    let iter = syntect::highlighting::HighlightIterator::new(active, &ops, with_nl, highlighter);
     let mut spans = Vec::new();
     let mut pending: Option<(Range<usize>, SyntectStyle)> = None;
     let mut offset = 0usize;
@@ -491,6 +580,6 @@ fn highlight_syntect_line(
     if let Some((range, prev_style)) = pending {
         spans.push(style_to_code_span(range, prev_style));
     }
-    *scopes = hl_state.path;
+    *scopes = active.path.clone();
     spans
 }
