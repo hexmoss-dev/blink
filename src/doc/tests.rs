@@ -101,3 +101,22 @@ fn from_recovery_preserves_crlf_undo_and_detects_external_disk_edits() {
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn window_source_highlights_slices_large_lists_and_remaps_active() {
+    let matches: Vec<CodeMatch> = (0..1_000)
+        .map(|line| CodeMatch {
+            start: CodePos::new(line, 0),
+            end: CodePos::new(line, 4),
+        })
+        .collect();
+    let (windowed, active) = window_source_highlights(&matches, Some(505), 500..520);
+    assert!(windowed.len() < matches.len());
+    assert_eq!(windowed.first().map(|m| m.start.line), Some(300));
+    assert_eq!(windowed.last().map(|m| m.start.line), Some(719));
+    let active_idx = active.expect("active match inside window");
+    assert_eq!(windowed[active_idx].start.line, 505);
+
+    let (_, outside) = window_source_highlights(&matches, Some(10), 500..520);
+    assert_eq!(outside, None);
+}

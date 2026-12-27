@@ -384,6 +384,11 @@ fn build_source_pane(
 ) -> View<Msg> {
     let win_id = win.id;
     let tab_id = tab.id;
+    let (highlights, active_highlight) = crate::doc::window_source_highlights(
+        &tab.search.source_matches,
+        tab.search.source_active,
+        tab.handle.visible_line_range(),
+    );
     let editor = code_editor(&tab.handle)
         .highlighter_rc(Rc::clone(&tab.highlighter))
         .show_line_numbers(win.settings.show_line_numbers)
@@ -394,7 +399,7 @@ fn build_source_pane(
         .font_family(win.settings.optional_monospace_font().map(str::to_owned))
         .font_size(win.settings.editor_font_size())
         .scroll_insets(top_inset, bottom_inset)
-        .highlights(tab.search.source_matches.clone(), tab.search.source_active)
+        .highlights(highlights, active_highlight)
         .on_change(move |_| Msg::BufferChanged(win_id, tab_id))
         .on_cursor(move |_| Msg::CursorMoved(tab_id))
         .on_scroll(move |_, y| Msg::SourceScrolled(win_id, tab_id, y > 0.5))
