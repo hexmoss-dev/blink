@@ -41,7 +41,12 @@ pub(super) fn build_conflict_banner(
             let body: View<Msg> = if window_width < NARROW_SEARCH_WIDTH {
                 col![
                     text,
-                    row![empty().expand_width(), reload, overwrite, save_as].spacing(8.0)
+                    scroll(
+                        Axis::Across,
+                        row![empty().expand_width(), reload, overwrite, save_as].spacing(8.0),
+                    )
+                    .hide_scrollbar()
+                    .expand_width()
                 ]
                 .spacing(8.0)
                 .expand_width()
@@ -105,7 +110,24 @@ fn build_find_entry_pill(win_id: u64, query: &str, narrow: bool) -> View<Msg> {
     search_entry(query, crate::tr!("search-placeholder"), move |q| {
         Msg::SearchQueryChanged(win_id, q)
     })
-    .on_submit(Msg::FindNext(win_id))
+    .on_key(move |keystroke| {
+        if !keystroke.pressed
+            || keystroke.modifiers.control
+            || keystroke.modifiers.alt
+            || keystroke.modifiers.logo
+            || !matches!(
+                keystroke.keysym,
+                Keysym::Return | Keysym::KP_Enter | Keysym::ISO_Enter
+            )
+        {
+            return None;
+        }
+        Some(if keystroke.modifiers.shift {
+            Msg::FindPrev(win_id)
+        } else {
+            Msg::FindNext(win_id)
+        })
+    })
     .min_size(min_entry_w, SEARCH_FIELD_HEIGHT)
     .expand_width()
     .key(("find-entry", win_id))

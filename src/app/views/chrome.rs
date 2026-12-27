@@ -14,8 +14,13 @@ use crate::{
 };
 
 pub(super) fn build_folder_search(win_id: u64, query: &str) -> View<Msg> {
+    let has_query = !query.is_empty();
     search_entry(query, crate::tr!("search-files"), move |query| {
         Msg::FolderSearchChanged(win_id, query)
+    })
+    .on_key(move |keystroke| {
+        (keystroke.pressed && keystroke.keysym == Keysym::Escape && has_query)
+            .then(|| Msg::FolderSearchChanged(win_id, String::new()))
     })
     .key(("folder-search", win_id))
     .into()

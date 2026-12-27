@@ -314,6 +314,7 @@ fn build_body_inner(win: &WindowSnapshot, cx: &Context) -> Body<Msg> {
         win.focus_mode,
         active_tab,
         !win.overlays.is_empty(),
+        win.sidebar_open && win.folder.as_ref().is_some_and(|f| !f.search.is_empty()),
     )
 }
 
@@ -374,6 +375,7 @@ fn attach_shortcuts(
     focus_mode: bool,
     active_tab: Option<&ActiveTabSnapshot>,
     has_modal_overlay: bool,
+    has_folder_search: bool,
 ) -> Body<Msg> {
     body = body
         .shortcut("<Control>n", Msg::NewTab(win_id))
@@ -408,6 +410,8 @@ fn attach_shortcuts(
             body = body.shortcut("Escape", Msg::CloseSearch(win_id));
         } else if focus_mode {
             body = body.shortcut("Escape", Msg::ExitFocusMode(win_id));
+        } else if has_folder_search {
+            body = body.shortcut("Escape", Msg::FolderSearchChanged(win_id, String::new()));
         }
     }
     body
