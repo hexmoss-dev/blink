@@ -62,6 +62,12 @@ pub enum DiskConflict {
     DeletedOnDisk,
 }
 
+/// Caps retained source search matches so searching a common character in a
+/// large file cannot allocate gigabytes of match coordinates.
+pub const MAX_SEARCH_MATCHES: usize = 100_000;
+const HIGHLIGHT_WINDOW_THRESHOLD: usize = 512;
+const HIGHLIGHT_OVERSCAN_LINES: usize = 200;
+
 /// Find & replace state owned by a single document tab.
 #[derive(Debug, Clone)]
 pub struct SearchState {
@@ -70,7 +76,7 @@ pub struct SearchState {
     pub query: String,
     pub replacement: String,
     pub case_sensitive: bool,
-    pub source_matches: Vec<CodeMatch>,
+    pub source_matches: Rc<Vec<CodeMatch>>,
     pub source_active: Option<usize>,
     pub preview_search: Rc<PreviewSearch>,
     pub preview_active: Option<usize>,
@@ -84,12 +90,31 @@ impl Default for SearchState {
             query: String::new(),
             replacement: String::new(),
             case_sensitive: false,
-            source_matches: Vec::new(),
+            source_matches: Rc::new(Vec::new()),
             source_active: None,
             preview_search: Rc::new(PreviewSearch::default()),
             preview_active: None,
         }
     }
+}
+
+/// Filters large match lists down to the visible line window plus overscan and
+/// remaps the active match index into the windowed slice.
+pub fn window_source_highlights(
+    matches: &[CodeMatch],
+    active: Option<usize>,
+    visible: std::ops::Range<usize>,
+) -> (Vec<CodeMatch>, Option<usize>) {
+    if matches.len() <= HIGHLIGHT_WINDOW_THRESHOLD || visible.is_empty() {
+        return (matches.to_vec(), active);
+    }
+    let start_line = visible.start.saturating_sub(HIGHLIGHT_OVERSCAN_LINES);
+    let end_line = visible.end.saturating_add(HIGHLIGHT_OVERSCAN_LINES);
+    let first = matches.partition_point(|m| m.end.line < start_line);
+    let last = matches.partition_point(|m| m.start.line < end_line);
+    let windowed = matches[first..last].to_vec();
+    let remapped = active.and_then(|idx| (idx >= first && idx < last).then(|| idx - first));
+    (windowed, remapped)
 }
 
 impl SearchState {
@@ -543,7 +568,9 @@ impl DocumentTab {
     /// Refreshes both source and preview match lists against `search.query`.
     pub fn refresh_search(&mut self) {
         if !self.search.open || self.search.query.is_empty() {
-            self.search.source_matches.clear();
+            if !self.search.source_matches.is_empty() {
+                self.search.source_matches = Rc::new(Vec::new());
+            }
             self.search.source_active = None;
             if self.search.preview_search.total() > 0 {
                 self.search.preview_search = Rc::new(PreviewSearch::default());
@@ -552,7 +579,9 @@ impl DocumentTab {
             return;
         }
         let opts = SearchOptions::new().case_sensitive(self.search.case_sensitive);
-        self.search.source_matches = self.handle.find_matches(&self.search.query, opts);
+        let mut found = self.handle.find_matches(&self.search.query, opts);
+        found.truncate(MAX_SEARCH_MATCHES);
+        self.search.source_matches = Rc::new(found);
         if self.search.source_matches.is_empty() {
             self.search.source_active = None;
         } else {

@@ -90,8 +90,8 @@ impl BlinkApp {
             self.preview_timers.insert(tab_id, timer);
         } else {
             self.preview_timers.remove(&tab_id);
+            self.refresh_active_search(win_id, true);
         }
-        self.refresh_active_search(win_id, debounce_delay.is_none());
         self.schedule_background_persistence(tab_id);
     }
 
