@@ -166,50 +166,39 @@ fn collect_folder_rows(
     }
 }
 
-pub(super) fn build_window_menu(win: &WindowSnapshot) -> Vec<Vec<MenuItem<Msg>>> {
-    let win_id = win.id;
-    let width_items: Vec<MenuItem<Msg>> = config::CONTENT_WIDTHS
+pub(super) fn content_width_items(win_id: u64, current_width: i32) -> Vec<MenuItem<Msg>> {
+    config::CONTENT_WIDTHS
         .iter()
         .map(|&width| {
             MenuItem::new(
                 config::content_width_label(width),
                 Msg::SetContentWidth(win_id, width),
             )
-            .checked(win.content_width == width)
+            .radio(current_width == width)
         })
-        .collect();
+        .collect()
+}
 
+pub(super) fn build_window_menu(win: &WindowSnapshot) -> Vec<Vec<MenuItem<Msg>>> {
+    let win_id = win.id;
     let has_tab = win.active.is_some();
-    let recent_menu = build_recent_submenu(win_id, &win.settings);
     vec![
         vec![
             MenuItem::new(crate::tr!("new-document"), Msg::NewTab(win_id)).shortcut("<Control>n"),
             MenuItem::new(crate::tr!("open-folder"), Msg::PromptOpenFolder(win_id))
                 .shortcut("<Control><Shift>o"),
-            recent_menu,
-        ],
-        vec![
             MenuItem::new(crate::tr!("save-as"), Msg::PromptSaveAs(win_id))
                 .enabled(has_tab)
                 .shortcut("<Control><Shift>s"),
-            MenuItem::new(crate::tr!("export-html"), Msg::PromptExportHtml(win_id))
-                .enabled(has_tab),
-            MenuItem::new(crate::tr!("export-pdf"), Msg::PromptExportPdf(win_id)).enabled(has_tab),
         ],
-        vec![
-            MenuItem::submenu(crate::tr!("content-width"), vec![width_items]),
-            MenuItem::new(crate::tr!("focus-mode"), Msg::ToggleFocusMode(win_id))
-                .checked(win.focus_mode)
-                .shortcut("F11"),
-        ],
-        vec![
-            MenuItem::new(crate::tr!("preferences"), Msg::OpenPreferences)
-                .shortcut("<Control>comma"),
-        ],
+        vec![MenuItem::submenu(
+            crate::tr!("content-width"),
+            vec![content_width_items(win_id, win.content_width)],
+        )],
     ]
 }
 
-fn build_recent_submenu(win_id: u64, settings: &Settings) -> MenuItem<Msg> {
+pub(super) fn build_recent_submenu(win_id: u64, settings: &Settings) -> MenuItem<Msg> {
     let mut groups: Vec<Vec<MenuItem<Msg>>> = Vec::new();
     if !settings.recent_folders.is_empty() {
         let mut group = vec![MenuItem::heading(crate::tr!("recent-folders"))];
