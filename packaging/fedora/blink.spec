@@ -4,7 +4,7 @@
 
 Name:           blink
 # The release workflow and Copr set Version to the tag they build.
-Version:        0.11.3
+Version:        0.11.4
 Release:        1%{?dist}
 Summary:        Edit Markdown with a live preview
 
@@ -105,6 +105,12 @@ test -x %{buildroot}%{_bindir}/blink
 %{_datadir}/icons/hicolor/symbolic/apps/%{app_id}-symbolic.svg
 
 %changelog
+* Tue Dec 29 2026 sachesi <xsachesi@pm.me> - 0.11.4-1
+- Clear folder search on Escape, step backward on Shift+Enter in Find, and report unreadable folders
+- Ignore stale disk polls after save, remove backups after clean saves, and write HTML exports atomically
+- Bound syntax highlighting, search highlights, and folder scans for large documents, and probe standard loader directories
+- Build against meridian-toolkit, meridian-desktop, meridian-loop, and meridian-i18n 0.10.0
+
 * Sat Dec 26 2026 sachesi <xsachesi@pm.me> - 0.11.3-1
 - Pause file fingerprint polling while windows are suspended and check on resume
 - Reject non-regular and oversized files during document open, HTML image export, and backup reads
