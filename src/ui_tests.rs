@@ -21,7 +21,7 @@ use crate::{
     folder, markdown,
 };
 
-fn unique_test_dir(tag: &str) -> PathBuf {
+pub(crate) fn unique_test_dir(tag: &str) -> PathBuf {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -40,7 +40,7 @@ fn new_driver(tag: &str) -> (AppDriver<BlinkApp>, PathBuf) {
     (driver, dir)
 }
 
-fn settle_io(driver: &mut AppDriver<BlinkApp>) {
+pub(crate) fn settle_io(driver: &mut AppDriver<BlinkApp>) {
     driver.run_until("pending I/O settled", |d| {
         d.with(|app| !app.has_pending_io())
     });

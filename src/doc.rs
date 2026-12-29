@@ -188,6 +188,7 @@ pub struct DocumentTab {
     pub search: SearchState,
     pub cursor_line: usize,
     pub cursor_col: usize,
+    pub has_selection: bool,
     pub source_scrolled_past_top: bool,
     pub preview_deferred: bool,
     line_stats: Vec<LineStat>,
@@ -270,6 +271,7 @@ impl DocumentTab {
             search: SearchState::default(),
             cursor_line: 1,
             cursor_col: 1,
+            has_selection: false,
             source_scrolled_past_top: false,
             preview_deferred: false,
             line_stats,
@@ -396,9 +398,12 @@ impl DocumentTab {
     pub fn sync_stats(&mut self) -> bool {
         let version = self.handle.version();
         let (line, col) = self.handle.cursor_line_col();
-        let cursor_changed = (line, col) != (self.cursor_line, self.cursor_col);
+        let has_selection = self.handle.selection().is_some();
+        let cursor_changed = (line, col) != (self.cursor_line, self.cursor_col)
+            || has_selection != self.has_selection;
         self.cursor_line = line;
         self.cursor_col = col;
+        self.has_selection = has_selection;
         if version == self.counted_version {
             return cursor_changed;
         }

@@ -2,6 +2,7 @@
 //! source editor, live preview, search bar, status bar, preferences, and dialogs.
 
 mod chrome;
+mod menu_bar;
 #[cfg(test)]
 pub(crate) mod panes;
 #[cfg(not(test))]
@@ -69,6 +70,10 @@ pub(super) struct ActiveTabSnapshot {
     pub search: SearchState,
     pub cursor_line: usize,
     pub cursor_col: usize,
+    pub can_undo: bool,
+    pub can_redo: bool,
+    pub has_selection: bool,
+    pub is_empty: bool,
     pub source_scrolled_past_top: bool,
     pub word_count: usize,
     pub char_count: usize,
@@ -125,6 +130,10 @@ impl ActiveTabSnapshot {
             search: tab.search.clone(),
             cursor_line: tab.cursor_line,
             cursor_col: tab.cursor_col,
+            can_undo: tab.handle.can_undo(),
+            can_redo: tab.handle.can_redo(),
+            has_selection: tab.handle.selection().is_some(),
+            is_empty: tab.handle.is_empty(),
             source_scrolled_past_top: tab.handle.scroll_offset().1 > 0.5,
             word_count,
             char_count,
@@ -296,6 +305,8 @@ fn build_body_inner(win: &WindowSnapshot, cx: &Context) -> Body<Msg> {
     body = body
         .window_title(win.window_title.clone())
         .menu(build_window_menu(win))
+        .menu_bar(menu_bar::build(win))
+        .app_menu_preferences(menu_bar::app_menu_preferences())
         .on_close(Msg::RequestCloseWindow(win_id))
         .on_window_change(move |geom| Msg::WindowChanged(win_id, geom));
 

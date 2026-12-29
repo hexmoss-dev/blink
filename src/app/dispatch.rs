@@ -700,7 +700,137 @@ impl BlinkApp {
         true
     }
 
+    fn handle_edit_action(&mut self, msg: Msg) -> Dispatch {
+        match msg {
+            Msg::Undo(win_id) => {
+                self.apply_editor_edit(win_id, meridian_toolkit::CodeEditorHandle::undo);
+            }
+            Msg::Redo(win_id) => {
+                self.apply_editor_edit(win_id, meridian_toolkit::CodeEditorHandle::redo);
+            }
+            Msg::Cut(win_id) => self.cut_active_selection(win_id),
+            Msg::Copy(win_id) => {
+                self.copy_active_selection(win_id);
+                return Dispatch::Handled(false);
+            }
+            Msg::RequestPaste(win_id) => {
+                self.request_editor_paste(win_id);
+                return Dispatch::Handled(false);
+            }
+            Msg::Pasted(win_id, tab_id, text) => self.apply_editor_paste(win_id, tab_id, text),
+            Msg::SelectAll(win_id) => self.select_all_in_active(win_id),
+            other => return Dispatch::Unhandled(other),
+        }
+        Dispatch::Handled(true)
+    }
+
+    fn apply_editor_edit(
+        &mut self,
+        win_id: u64,
+        edit: impl FnOnce(&meridian_toolkit::CodeEditorHandle) -> bool,
+    ) {
+        let changed = self.window_mut(win_id).and_then(|win| {
+            if !win.view_mode.shows_source() {
+                return None;
+            }
+            let tab = win.active_mut()?;
+            if !edit(&tab.handle) {
+                return None;
+            }
+            let _ = tab.sync_stats();
+            Some(tab.id)
+        });
+        if let Some(tab_id) = changed {
+            self.refresh_active_search(win_id, true);
+            self.schedule_background_persistence(tab_id);
+        }
+    }
+
+    fn cut_active_selection(&mut self, win_id: u64) {
+        let cut = self.window_mut(win_id).and_then(|win| {
+            if !win.view_mode.shows_source() {
+                return None;
+            }
+            let tab = win.active_mut()?;
+            let text = tab
+                .handle
+                .mutate_buffer(meridian_toolkit::CodeBuffer::cut_selection)?;
+            let _ = tab.sync_stats();
+            Some((tab.id, text))
+        });
+        if let Some((tab_id, text)) = cut {
+            self.sender.copy_text(text);
+            self.refresh_active_search(win_id, true);
+            self.schedule_background_persistence(tab_id);
+        }
+    }
+
+    fn copy_active_selection(&self, win_id: u64) {
+        let selected = self.window(win_id).and_then(|win| {
+            win.view_mode
+                .shows_source()
+                .then(|| win.active()?.handle.selected_text())
+                .flatten()
+        });
+        if let Some(text) = selected {
+            self.sender.copy_text(text);
+        }
+    }
+
+    fn request_editor_paste(&self, win_id: u64) {
+        let tab_id = self
+            .window(win_id)
+            .filter(|win| win.view_mode.shows_source())
+            .and_then(|win| win.active().map(|tab| tab.id));
+        if let Some(tab_id) = tab_id {
+            self.sender
+                .read_clipboard_text(move |text| Msg::Pasted(win_id, tab_id, text));
+        }
+    }
+
+    fn apply_editor_paste(&mut self, win_id: u64, tab_id: u64, text: Option<String>) {
+        let Some(text) = text else {
+            return;
+        };
+        let clean: String = text
+            .chars()
+            .filter(|&ch| ch == '\n' || ch == '\r' || ch == '\t' || !ch.is_control())
+            .collect();
+        let pasted = self.window_mut(win_id).is_some_and(|win| {
+            if !win.view_mode.shows_source() {
+                return false;
+            }
+            let Some(tab) = win.active_mut().filter(|tab| tab.id == tab_id) else {
+                return false;
+            };
+            if clean.is_empty() && tab.handle.selection().is_none() {
+                return false;
+            }
+            tab.handle.insert(&clean);
+            let _ = tab.sync_stats();
+            true
+        });
+        if pasted {
+            self.refresh_active_search(win_id, true);
+            self.schedule_background_persistence(tab_id);
+        }
+    }
+
+    fn select_all_in_active(&mut self, win_id: u64) {
+        if let Some(win) = self.window_mut(win_id)
+            && win.view_mode.shows_source()
+            && let Some(tab) = win.active_mut()
+        {
+            tab.handle.select_all();
+            let _ = tab.sync_stats();
+        }
+    }
+
     pub(super) fn dispatch_msg(&mut self, msg: Msg) -> bool {
+        let msg = match self.handle_edit_action(msg) {
+            Dispatch::Handled(changed) => return changed,
+            Dispatch::Unhandled(msg) => msg,
+        };
         let msg = match self.handle_editor_msg(msg) {
             Dispatch::Handled(changed) => return changed,
             Dispatch::Unhandled(msg) => msg,

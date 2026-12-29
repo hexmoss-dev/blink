@@ -22,6 +22,24 @@ use tracing_subscriber::EnvFilter;
 
 use crate::app::{BlinkApp, message::Msg};
 
+pub(crate) fn about() -> About {
+    let translators = tr!("translator-credits");
+    let translators = if translators == "translator-credits" {
+        String::new()
+    } else {
+        translators
+    };
+    About::default()
+        .icon(config::APP_ID)
+        .name(tr!("app-title"))
+        .version(config::VERSION)
+        .license("GPL-3.0-or-later")
+        .website("https://github.com/hexmoss-dev/blink")
+        .issues("https://github.com/hexmoss-dev/blink/issues")
+        .comments(tr!("app-summary"))
+        .translators(translators)
+}
+
 fn main() -> ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -36,20 +54,7 @@ fn main() -> ExitCode {
     }
 
     let settings = config::Settings::load();
-    let translators = tr!("translator-credits");
-    let translators = if translators == "translator-credits" {
-        String::new()
-    } else {
-        translators
-    };
-    let about = About::default()
-        .icon(config::APP_ID)
-        .version(config::VERSION)
-        .license("GPL-3.0-or-later")
-        .website("https://github.com/hexmoss-dev/blink")
-        .issues("https://github.com/hexmoss-dev/blink/issues")
-        .comments(tr!("app-summary"))
-        .translators(translators);
+    let about = about();
 
     let shortcuts = vec![
         ShortcutSection::new(
