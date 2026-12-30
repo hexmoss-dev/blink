@@ -1452,14 +1452,20 @@ fn narrow_view_switcher_floats_at_bottom_and_hides_in_focus_mode() {
     let (mut driver, dir) = new_driver("narrow-view-switcher");
     let path = dir.join("narrow.md");
     fs::write(&path, "# Narrow\n\nBody text.\n").unwrap();
+    let bottom_switcher = |driver: &AppDriver<BlinkApp>| {
+        driver.drawn_backgrounds().into_iter().find(|bg| {
+            bg.rect.y > 500.0
+                && bg.rect.height < 64.0
+                && bg.rect.width < 320.0
+                && bg.radii[0] >= 12.0
+        })
+    };
 
     open_file(&mut driver, MAIN_WINDOW, path, false);
-    assert!(driver.drawn_background_of_key("bottom-switcher").is_none());
+    assert!(bottom_switcher(&driver).is_none());
 
     driver.resize(360.0, 600.0);
-    let bottom = driver
-        .drawn_background_of_key("bottom-switcher")
-        .expect("narrow view switcher should float at the bottom");
+    let bottom = bottom_switcher(&driver).expect("narrow view switcher should float at the bottom");
     assert!(
         bottom.rect.y > 500.0,
         "floating bottom view switcher should sit near the bottom edge: {bottom:?}"
@@ -1482,14 +1488,14 @@ fn narrow_view_switcher_floats_at_bottom_and_hides_in_focus_mode() {
     );
 
     driver.send(Msg::ToggleFocusMode(MAIN_WINDOW));
-    assert!(driver.drawn_background_of_key("bottom-switcher").is_none());
+    assert!(bottom_switcher(&driver).is_none());
     assert!(!driver.shows("Edit"));
 
     driver.send(Msg::ExitFocusMode(MAIN_WINDOW));
-    assert!(driver.drawn_background_of_key("bottom-switcher").is_some());
+    assert!(bottom_switcher(&driver).is_some());
 
     driver.resize(1000.0, 700.0);
-    assert!(driver.drawn_background_of_key("bottom-switcher").is_none());
+    assert!(bottom_switcher(&driver).is_none());
     driver.press("Edit");
     assert_eq!(
         driver.with(|app| app.main_window.view_mode),
