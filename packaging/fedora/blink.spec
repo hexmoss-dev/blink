@@ -4,7 +4,7 @@
 
 Name:           blink
 # The release workflow and Copr set Version to the tag they build.
-Version:        0.11.4
+Version:        0.12.0
 Release:        1%{?dist}
 Summary:        Edit Markdown with a live preview
 
@@ -105,6 +105,10 @@ test -x %{buildroot}%{_bindir}/blink
 %{_datadir}/icons/hicolor/symbolic/apps/%{app_id}-symbolic.svg
 
 %changelog
+* Wed Dec 30 2026 sachesi <xsachesi@pm.me> - 0.12.0-1
+- Publish File, Edit, View, and Window menus through the global menu bar with Preferences in the application menu
+- Build against meridian-toolkit, meridian-desktop, meridian-loop, and meridian-i18n 0.11.0
+
 * Tue Dec 29 2026 sachesi <xsachesi@pm.me> - 0.11.4-1
 - Clear folder search on Escape, step backward on Shift+Enter in Find, and report unreadable folders
 - Ignore stale disk polls after save, remove backups after clean saves, and write HTML exports atomically
