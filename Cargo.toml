@@ -21,7 +21,7 @@ cairo-rs = { version = "0.22", features = ["pdf", "v1_16"] }
 emojis = "0.9"
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 meridian-desktop = "0.11.0"
-meridian-i18n = "0.10.0"
+meridian-i18n = "0.11.0"
 meridian-loop = "0.11.0"
 meridian-toolkit = "0.11.0"
 pango = { version = "0.22", features = ["v1_44"] }
