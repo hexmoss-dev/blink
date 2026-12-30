@@ -82,6 +82,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.12.1" date="2026-12-30">
+      <description>
+        <p>Markdown Editor builds against meridian-toolkit, meridian-desktop, meridian-loop, and meridian-i18n 0.11.2, removing the accent underline from active tabs, centering tab close buttons inside trailing pill caps, pinning inline submenus in place, and fading scrolled toolbar header bands smoothly.</p>
+        <p xml:lang="uk">Редактор Markdown збирається з meridian-toolkit, meridian-desktop, meridian-loop та meridian-i18n 0.11.2: прибрано акцентне підкреслення активних вкладок, відцентровано кнопки закриття вкладок, закріплено розташування вбудованих підменю та додано плавний перехід прокручуваної панелі інструментів.</p>
+        <p xml:lang="ru">Редактор Markdown собирается с meridian-toolkit, meridian-desktop, meridian-loop и meridian-i18n 0.11.2: убрано акцентное подчёркивание активных вкладок, отцентрированы кнопки закрытия вкладок, закреплено положение встроенных подменю и добавлен плавный переход прокручиваемой панели инструментов.</p>
+      </description>
+    </release>
     <release version="0.12.0" date="2026-12-30">
       <description>
         <p>Markdown Editor publishes File, Edit, View, and Window menus through the desktop global menu bar with Preferences in the application menu, wires Undo, Redo, Cut, Copy, Paste, Select All, formatting, find, view mode, content width, zoom, sidebar, focus mode, and tab actions, folds those menus into the window menu when no global menu host is active, and builds against meridian-toolkit, meridian-desktop, meridian-loop, and meridian-i18n 0.11.0.</p>
