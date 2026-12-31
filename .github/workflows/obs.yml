@@ -1,0 +1,32 @@
+name: OBS
+
+# Triggers an openSUSE Build Service runservice in home:sachesi:meridian once a
+# GitHub release archive is published (ci.yml calls this), or manually via
+# workflow_dispatch.
+on:
+  workflow_call:
+    secrets:
+      OBS_TOKEN:
+        required: false
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  obs:
+    name: Build on OBS
+    runs-on: ubuntu-latest
+    # Listed with the repository's deployments, linking to the package on OBS.
+    environment:
+      name: obs
+      url: https://build.opensuse.org/package/show/home:sachesi:meridian/blink
+    steps:
+      - name: Trigger OBS runservice
+        env:
+          # Runservice token for home:sachesi:meridian/blink.
+          OBS_TOKEN: ${{ secrets.OBS_TOKEN }}
+        run: |
+          [ -n "$OBS_TOKEN" ] || { echo "OBS_TOKEN is not set" >&2; exit 1; }
+          curl -fsS -X POST -H "Authorization: Token $OBS_TOKEN" \
+            "https://api.opensuse.org/trigger/runservice?project=home:sachesi:meridian&package=blink"
