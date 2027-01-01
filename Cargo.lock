@@ -66,7 +66,7 @@ dependencies = [
  "futures-lite",
  "futures-util",
  "serde",
- "zbus 5.19.2",
+ "zbus 5.19.3",
 ]
 
 [[package]]
@@ -261,7 +261,7 @@ dependencies = [
  "enumflags2",
  "serde",
  "static_assertions",
- "zbus 5.19.2",
+ "zbus 5.19.3",
  "zbus-lockstep",
  "zbus-lockstep-macros",
  "zbus_names",
@@ -276,7 +276,7 @@ checksum = "2230e48787ed3eb4088996eab66a32ca20c0b67bbd4fd6cdfe79f04f1f04c9fc"
 dependencies = [
  "atspi-common",
  "serde",
- "zbus 5.19.2",
+ "zbus 5.19.3",
 ]
 
 [[package]]
@@ -1469,18 +1469,18 @@ dependencies = [
 
 [[package]]
 name = "meridian-accent"
-version = "0.11.2"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1b9f6c2f9923ce5fa6ae79851938dff03509b922bd88e217c8ffa5c464fa0cf5"
+checksum = "acaff18d9d976aa6535764bd810f7c084f3b042aab1a51921f70bd2b919daecd"
 dependencies = [
  "meridian-config",
 ]
 
 [[package]]
 name = "meridian-canvas"
-version = "0.11.2"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d56837e52b04f4699fa3072b83cfe29b575caacce0e37ff76fb7e579d38ac82"
+checksum = "491b20fab4cd4373c06f0966b667a1ced86e14ee7b8cf07759c9ef4ae468a69c"
 dependencies = [
  "foldhash",
  "meridian-motion",
@@ -1489,9 +1489,9 @@ dependencies = [
 
 [[package]]
 name = "meridian-config"
-version = "0.11.2"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c50afb453d1ad65952b032e10905bd8250c0c392e4bd3c714ae394f946f2a7ae"
+checksum = "6c8a8c5160d881c8bc6f039fb6d07e92c0cfb9e6b6b2b14a568fb495801f61d9"
 dependencies = [
  "meridian-config-derive",
  "meridian-dirs",
@@ -1506,9 +1506,9 @@ dependencies = [
 
 [[package]]
 name = "meridian-config-derive"
-version = "0.11.2"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d8a4955a47f3ef85833dd525f9c38f51551eef9b12d0904bcaa268dcbea2a492"
+checksum = "42d25c6f60463d726a0e981c1e88d1a51e2963040da30b6b76192c77bb55007b"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -1518,9 +1518,9 @@ dependencies = [
 
 [[package]]
 name = "meridian-desktop"
-version = "0.11.2"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "98962db36c65e7d67c32eeb4cdf729273ea8bc32ce5229fce5c457ec7c0b3c50"
+checksum = "3f8fb5ce6932ad2bd537f59bfaf14a69c04a8a31736092924823aba7fcb5ed58"
 dependencies = [
  "libc",
  "meridian-dirs",
@@ -1529,29 +1529,29 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "tracing",
- "zbus 6.11.0",
+ "zbus 6.12.0",
 ]
 
 [[package]]
 name = "meridian-device"
-version = "0.11.2"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b2a5da3ce18518ed492eadeda262bd5e2c391aa04cc7fb464acc16528e1efb1b"
+checksum = "df145728ec18efde18afcbac7c99a60bc84ac55ac85371202f6f75c4a53cfee5"
 dependencies = [
  "meridian-config",
 ]
 
 [[package]]
 name = "meridian-dirs"
-version = "0.11.2"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb66b7dc8ee109aaa31074ee3c2463e7b71aa55495d5e507494e180dd8fe962a"
+checksum = "7cd89da61869d140f43db071065b4d71ed0bc05b77a2af6ed91c5978047c69eb"
 
 [[package]]
 name = "meridian-files"
-version = "0.11.2"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2a5f5b97b920c7268ce75a368c61d51c24137e9a845b7f201d8203218d42f028"
+checksum = "8670295a757885cf1d76e8fd4570a2d6bb1c310aa26c496bd91d50fc08811b1a"
 dependencies = [
  "async-io",
  "jiff",
@@ -1565,9 +1565,9 @@ dependencies = [
 
 [[package]]
 name = "meridian-i18n"
-version = "0.11.2"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "39387e72f6f93a99ae49891abaefad8dbb123690b94554a45f0dc77210b436ed"
+checksum = "00f4b8fe36c2ddb35cc2babd6b85434a1dbbdbe14fa88288932ccf10489ce6e9"
 dependencies = [
  "fluent-bundle",
  "meridian-dirs",
@@ -1578,9 +1578,9 @@ dependencies = [
 
 [[package]]
 name = "meridian-icons"
-version = "0.11.2"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "489678ece2e3fc2574b8bac2c33a99b07562042717860cdf0202d09f6f756ec3"
+checksum = "af93a46ec33f5c0f7fe88b63133cbfc680eafccce69ce2cc508d6631a2724f42"
 dependencies = [
  "meridian-dirs",
  "rustix",
@@ -1589,9 +1589,9 @@ dependencies = [
 
 [[package]]
 name = "meridian-loop"
-version = "0.11.2"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "372178aa288a623dd147359e9a4c070c7f8680840e68943a1e67ce7e18a8fc07"
+checksum = "3dd9017295e24bb39ddd9fa553d51c67d16e31880f986cee1c89af0234f8b834"
 dependencies = [
  "async-channel",
  "async-io",
@@ -1604,20 +1604,20 @@ dependencies = [
  "rustix",
  "serde",
  "tracing",
- "zbus 6.11.0",
+ "zbus 6.12.0",
 ]
 
 [[package]]
 name = "meridian-motion"
-version = "0.11.2"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d9cb81a73096ce3efc094e33ce7b997e2873a0dc9e6d6f80a691f8864127bbee"
+checksum = "9fd3525b90e6798420cd0c9d50bc91338e17d4d81a7e854e80b4bf420a4df642"
 
 [[package]]
 name = "meridian-picture"
-version = "0.11.2"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "01db31a681621d5cee28194c4062c02bcfbcba4fd18d9c7b6168b404214f9c47"
+checksum = "3b56c7c35d9217c686538cc849c112ff94d6e9a0320667f3c477fa0413cfd6cf"
 dependencies = [
  "async-channel",
  "async-io",
@@ -1629,9 +1629,9 @@ dependencies = [
 
 [[package]]
 name = "meridian-protocols"
-version = "0.11.2"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "140481cb13607dbcd47a49047de85cea9d78371d685a9d3124d598dd1abf2856"
+checksum = "35a7b44b0998acf4c771b6c4ddd4797e0d868fc8b5fea7426cfca3c81aa722fa"
 dependencies = [
  "bitflags",
  "wayland-client",
@@ -1642,9 +1642,9 @@ dependencies = [
 
 [[package]]
 name = "meridian-renderer"
-version = "0.11.2"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "55accdbb032152a81e262894dabe46c2e67c6a3bf1ad1ec918a48317a2d37146"
+checksum = "9e8b739a0d66ffab95ad41354a26fd4d4f0207925db5fdb0dac2b31270f62f35"
 dependencies = [
  "drm-fourcc",
  "foldhash",
@@ -1665,9 +1665,9 @@ dependencies = [
 
 [[package]]
 name = "meridian-style"
-version = "0.11.2"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b4636a5b1b32b3e6e8a0e06f05559ab0b368bc53248c09fe41c2e0eb03b271a"
+checksum = "b582c0a37426dbe6ac4fd44ea9c16c297087aebe7cd1ca800b02f2d83e73a7e6"
 dependencies = [
  "futures-util",
  "meridian-accent",
@@ -1676,14 +1676,14 @@ dependencies = [
  "meridian-loop",
  "meridian-motion",
  "tracing",
- "zbus 6.11.0",
+ "zbus 6.12.0",
 ]
 
 [[package]]
 name = "meridian-text"
-version = "0.11.2"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "961ea8a26e4e5095e008e748a7f3786e44e53a378efaa0563be68264339b4da3"
+checksum = "7eb80228c9881517625fae71029965d8f7ae2808026d039478f3f91b1c512854"
 dependencies = [
  "parley",
  "skrifa",
@@ -1691,9 +1691,9 @@ dependencies = [
 
 [[package]]
 name = "meridian-toolkit"
-version = "0.11.2"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "03e7c1152e64f798f343c448140b32e078122be45df929ae55a675f47087b703"
+checksum = "e1cc149e738a0bff27676dfba1b234feeddd757156a542449af84d91ad2da07e"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -1726,15 +1726,15 @@ dependencies = [
  "wayland-protocols",
  "wayland-protocols-wlr",
  "xkbcommon",
- "zbus 6.11.0",
+ "zbus 6.12.0",
  "zeroize",
 ]
 
 [[package]]
 name = "meridian-vulkan"
-version = "0.11.2"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f545e54d8a73ae435d0dc35f24ece40c170c079a9279fcc70f3412491b28cc9"
+checksum = "ab59376ead1de27f9637747d57e026709c1d26f0da06cce35a8fdb63af76ab49"
 dependencies = [
  "ash",
  "rustix",
@@ -3489,9 +3489,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "5.19.2"
+version = "5.19.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ab2f4ff70bd33dde7eeb4f4cc8d227d919fdbb45227c26ea72e4e343fb9ffd7b"
+checksum = "02fe17943936ef422f1e867126531aff27e0380c0d7e4485deb083601536085b"
 dependencies = [
  "async-broadcast",
  "async-executor",
@@ -3517,16 +3517,16 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "winnow",
- "zbus_macros 5.19.2",
+ "zbus_macros 5.19.3",
  "zbus_names",
  "zvariant",
 ]
 
 [[package]]
 name = "zbus"
-version = "6.11.0"
+version = "6.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8be2b504253f0d71dd7b6ac3c8e192b8074715b8a1ab368be6701223a8f35788"
+checksum = "fd203c4e2f4b1ab4d0f23aa334d6efccbddb6d2b749602c57cf8a851a8fdc28f"
 dependencies = [
  "async-trait",
  "bitflags",
@@ -3543,7 +3543,7 @@ dependencies = [
  "uuid",
  "windows-sys 0.101.0",
  "winnow",
- "zbus_macros 6.11.0",
+ "zbus_macros 6.12.0",
  "zbus_utils",
  "zcheapstr",
  "zocket",
@@ -3577,9 +3577,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "5.19.2"
+version = "5.19.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7c03dd632319a517712c52b4839b3ea69b4fe702dc4d695886db808dc5307bd"
+checksum = "3d49a8f2c32a21402df58d0ac294716baf057c957baddef07664074211a2c7cf"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -3592,9 +3592,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "6.11.0"
+version = "6.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "18e51f77d7cf7051b9b5857d3e9b96f441b6465aa7b32c50010ee87b67b9b404"
+checksum = "bb4adef236520c0d218d9fa3bb383b48298a1b7e4985adca4c1645abf30065c5"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3615,9 +3615,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_utils"
-version = "6.2.1"
+version = "6.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7e8e49bed430910cae6500b5908ba2ed2cecdcf7a1a545a28cf0b7b31bc7434"
+checksum = "3cdf7a966acbc1cdf6692f6c11bab4d3a014a0048f5c7bdd35cfe31a2be7c7b4"
 dependencies = [
  "proc-macro2",
  "quote",
