@@ -82,6 +82,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.12.2" date="2027-01-01">
+      <description>
+        <p>Markdown Editor builds against meridian-toolkit, meridian-desktop, meridian-loop, and meridian-i18n 0.12.1, reducing resize buffer churn on external Wayland compositors, painting opaque theme-polarity fallbacks for unfrosted glass panes, adapting control contrast on accent surfaces, and adding openSUSE OBS and Arch AUR packaging.</p>
+        <p xml:lang="uk">Редактор Markdown збирається з meridian-toolkit, meridian-desktop, meridian-loop та meridian-i18n 0.12.1, зменшуючи навантаження на буфери під час зміни розміру на сторонніх композиторах Wayland, малюючи непрозорі тла відповідно до теми для нематових скляних панелей, адаптуючи контраст елементів керування на акцентних поверхнях і додаючи пакунки для openSUSE OBS та Arch AUR.</p>
+        <p xml:lang="ru">Редактор Markdown собирается с meridian-toolkit, meridian-desktop, meridian-loop и meridian-i18n 0.12.1, снижая нагрузку на буферы при изменении размера в сторонних композиторах Wayland, рисуя непрозрачный фон в соответствии с темой для нематовых стеклянных панелей, адаптируя контраст элементов управления на акцентных поверхностях и добавляя пакеты для openSUSE OBS и Arch AUR.</p>
+      </description>
+    </release>
     <release version="0.12.1" date="2026-12-30">
       <description>
         <p>Markdown Editor builds against meridian-toolkit, meridian-desktop, meridian-loop, and meridian-i18n 0.11.2, removing the accent underline from active tabs, centering tab close buttons inside trailing pill caps, pinning inline submenus in place, and fading scrolled toolbar header bands smoothly.</p>

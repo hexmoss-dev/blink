@@ -3,7 +3,7 @@
 # pkgver and sha256sums are filled in by .github/workflows/aur.yml for each release.
 pkgname=meridian-blink
 _name=blink
-pkgver=0.12.1
+pkgver=0.12.2
 pkgrel=1
 pkgdesc='Markdown editor with a live preview for the Meridian desktop'
 arch=('x86_64' 'aarch64')
