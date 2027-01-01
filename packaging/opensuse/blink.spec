@@ -19,6 +19,8 @@ BuildRequires:  AppStream
 BuildRequires:  cargo
 BuildRequires:  desktop-file-utils
 BuildRequires:  gcc
+BuildRequires:  hicolor-icon-theme
+BuildRequires:  memory-constraints
 BuildRequires:  rust >= 1.95
 BuildRequires:  pkgconfig(cairo)
 BuildRequires:  pkgconfig(cairo-gobject)
@@ -53,8 +55,14 @@ find vendor -type f \( -name '*.rs' -o -name '*.c' -o -name '*.h' \) -perm /111 
 cp -p vendor/ratex-katex-fonts-*/fonts/OFL.txt KaTeX-OFL.txt
 
 %build
+# Limit concurrent thin-LTO debuginfo=1 rustc links by available worker memory.
+%limit_build -m 6144
+export CARGO_BUILD_JOBS="%{_smp_build_ncpus}"
 export CARGO_HOME="$PWD/.cargo-home"
 export LIBEXECDIR="%{_libexecdir}"
+# Undo -flto=auto from optflags so C archives built by cc-rs link cleanly with rustc.
+export CFLAGS="%{optflags} -fno-lto"
+export CXXFLAGS="%{optflags} -fno-lto"
 # Line-table debuginfo preserves -debuginfo/-debugsource packages with half the link memory.
 export RUSTFLAGS="-C debuginfo=1 -C strip=none -C link-arg=-Wl,-z,relro,-z,now"
 %if 0%{?_cargo_target_dir:1}
