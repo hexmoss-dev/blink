@@ -1,5 +1,5 @@
-//! Verifies catalog integrity across English, Russian, and Ukrainian Fluent files,
-//! source `tr!` call parity, and live plural resolution via `meridian-i18n`.
+//! Verifies catalog integrity across all shipped Fluent files, source `tr!`
+//! call parity, and live plural resolution via `meridian-i18n`.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -71,14 +71,14 @@ fn translations_have_exact_key_and_variable_parity() {
         checked.insert(lang.to_string_lossy().into_owned());
     }
 
-    assert!(
-        checked.contains("ru"),
-        "expected Russian catalog in locale/ru/"
-    );
-    assert!(
-        checked.contains("uk"),
-        "expected Ukrainian catalog in locale/uk/"
-    );
+    for expected in [
+        "de", "es", "fr", "it", "ja", "ko", "pl", "pt-BR", "ru", "uk", "zh-CN",
+    ] {
+        assert!(
+            checked.contains(expected),
+            "expected {expected} catalog in locale/{expected}/"
+        );
+    }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
@@ -90,7 +90,20 @@ fn plural_resolution_via_meridian_i18n() {
     }
 
     let exe = env::current_exe().expect("test executable path");
-    for (lang, posix) in [("en-US", "C"), ("ru", "ru_RU.UTF-8"), ("uk", "uk_UA.UTF-8")] {
+    for (lang, posix) in [
+        ("en-US", "C"),
+        ("de", "de_DE.UTF-8"),
+        ("es", "es_ES.UTF-8"),
+        ("fr", "fr_FR.UTF-8"),
+        ("it", "it_IT.UTF-8"),
+        ("ja", "ja_JP.UTF-8"),
+        ("ko", "ko_KR.UTF-8"),
+        ("pl", "pl_PL.UTF-8"),
+        ("pt-BR", "pt_BR.UTF-8"),
+        ("ru", "ru_RU.UTF-8"),
+        ("uk", "uk_UA.UTF-8"),
+        ("zh-CN", "zh_CN.UTF-8"),
+    ] {
         let output = Command::new(&exe)
             .args([
                 "--exact",
@@ -139,105 +152,128 @@ fn check_parity(
     }
 }
 
+type PluralCase = (&'static str, usize, &'static str);
+
+const PLURAL_CASES: &[(&str, &[PluralCase])] = &[
+    (
+        "en-US",
+        &[
+            ("word-count", 1, "1 word"),
+            ("word-count", 2, "2 words"),
+            ("char-count", 1, "1 character"),
+            ("char-count", 5, "5 characters"),
+            ("matches-replaced", 1, "1 match replaced"),
+            ("matches-replaced", 3, "3 matches replaced"),
+        ],
+    ),
+    (
+        "de",
+        &[("word-count", 1, "1 Wort"), ("word-count", 2, "2 Wörter")],
+    ),
+    (
+        "es",
+        &[
+            ("word-count", 1, "1 palabra"),
+            ("word-count", 2, "2 palabras"),
+        ],
+    ),
+    (
+        "fr",
+        &[
+            ("word-count", 0, "0 mot"),
+            ("word-count", 1, "1 mot"),
+            ("word-count", 2, "2 mots"),
+        ],
+    ),
+    (
+        "it",
+        &[("word-count", 1, "1 parola"), ("word-count", 2, "2 parole")],
+    ),
+    (
+        "ja",
+        &[("word-count", 3, "3語"), ("char-count", 5, "5文字")],
+    ),
+    (
+        "ko",
+        &[("word-count", 3, "단어 3개"), ("char-count", 5, "문자 5자")],
+    ),
+    (
+        "pl",
+        &[
+            ("word-count", 1, "1 słowo"),
+            ("word-count", 2, "2 słowa"),
+            ("word-count", 5, "5 słów"),
+            ("char-count", 1, "1 znak"),
+            ("char-count", 3, "3 znaki"),
+            ("char-count", 10, "10 znaków"),
+        ],
+    ),
+    (
+        "pt-BR",
+        &[
+            ("word-count", 0, "0 palavra"),
+            ("word-count", 1, "1 palavra"),
+            ("word-count", 2, "2 palavras"),
+        ],
+    ),
+    (
+        "ru",
+        &[
+            ("word-count", 1, "1 слово"),
+            ("word-count", 2, "2 слова"),
+            ("word-count", 5, "5 слов"),
+            ("char-count", 1, "1 символ"),
+            ("char-count", 3, "3 символа"),
+            ("char-count", 10, "10 символов"),
+            ("matches-replaced", 1, "Заменено 1 совпадение"),
+            ("matches-replaced", 2, "Заменено 2 совпадения"),
+            ("matches-replaced", 5, "Заменено 5 совпадений"),
+            ("folder-truncated", 1, "Показан только первый 1 файл"),
+            ("folder-truncated", 2, "Показаны только первые 2 файла"),
+            ("folder-truncated", 5, "Показаны только первые 5 файлов"),
+        ],
+    ),
+    (
+        "uk",
+        &[
+            ("word-count", 1, "1 слово"),
+            ("word-count", 2, "2 слова"),
+            ("word-count", 5, "5 слів"),
+            ("char-count", 1, "1 символ"),
+            ("char-count", 3, "3 символи"),
+            ("char-count", 10, "10 символів"),
+            ("matches-replaced", 1, "Замінено 1 збіг"),
+            ("matches-replaced", 2, "Замінено 2 збіги"),
+            ("matches-replaced", 5, "Замінено 5 збігів"),
+            ("folder-truncated", 1, "Показано лише перший 1 файл"),
+            ("folder-truncated", 2, "Показано лише перші 2 файли"),
+            ("folder-truncated", 5, "Показано лише перші 5 файлів"),
+        ],
+    ),
+    (
+        "zh-CN",
+        &[("word-count", 3, "3 个词"), ("char-count", 5, "5 个字符")],
+    ),
+];
+
 fn assert_plurals_for(lang: &str) {
     let catalog = Catalog::new("blink", ENGLISH_FTL);
-    match lang {
-        "en-US" => {
-            assert_eq!(tr!(@ catalog, "word-count", count = 1_usize), "1 word");
-            assert_eq!(tr!(@ catalog, "word-count", count = 2_usize), "2 words");
-            assert_eq!(tr!(@ catalog, "char-count", count = 1_usize), "1 character");
-            assert_eq!(
-                tr!(@ catalog, "char-count", count = 5_usize),
-                "5 characters"
-            );
-            assert_eq!(
-                tr!(@ catalog, "match-of-total", current = 1_usize, total = 1_usize),
-                "1 of 1 match"
-            );
-            assert_eq!(
-                tr!(@ catalog, "match-of-total", current = 2_usize, total = 5_usize),
-                "2 of 5 matches"
-            );
-            assert_eq!(
-                tr!(@ catalog, "matches-replaced", count = 1_usize),
-                "1 match replaced"
-            );
-            assert_eq!(
-                tr!(@ catalog, "matches-replaced", count = 3_usize),
-                "3 matches replaced"
-            );
-        }
-        "ru" => {
-            assert_eq!(tr!(@ catalog, "word-count", count = 1_usize), "1 слово");
-            assert_eq!(tr!(@ catalog, "word-count", count = 2_usize), "2 слова");
-            assert_eq!(tr!(@ catalog, "word-count", count = 5_usize), "5 слов");
-            assert_eq!(tr!(@ catalog, "char-count", count = 1_usize), "1 символ");
-            assert_eq!(tr!(@ catalog, "char-count", count = 3_usize), "3 символа");
-            assert_eq!(
-                tr!(@ catalog, "char-count", count = 10_usize),
-                "10 символов"
-            );
-            assert_eq!(
-                tr!(@ catalog, "matches-replaced", count = 1_usize),
-                "Заменено 1 совпадение"
-            );
-            assert_eq!(
-                tr!(@ catalog, "matches-replaced", count = 2_usize),
-                "Заменено 2 совпадения"
-            );
-            assert_eq!(
-                tr!(@ catalog, "matches-replaced", count = 5_usize),
-                "Заменено 5 совпадений"
-            );
-            assert_eq!(
-                tr!(@ catalog, "folder-truncated", count = 1_usize),
-                "Показан только первый 1 файл"
-            );
-            assert_eq!(
-                tr!(@ catalog, "folder-truncated", count = 2_usize),
-                "Показаны только первые 2 файла"
-            );
-            assert_eq!(
-                tr!(@ catalog, "folder-truncated", count = 5_usize),
-                "Показаны только первые 5 файлов"
-            );
-        }
-        "uk" => {
-            assert_eq!(tr!(@ catalog, "word-count", count = 1_usize), "1 слово");
-            assert_eq!(tr!(@ catalog, "word-count", count = 2_usize), "2 слова");
-            assert_eq!(tr!(@ catalog, "word-count", count = 5_usize), "5 слів");
-            assert_eq!(tr!(@ catalog, "char-count", count = 1_usize), "1 символ");
-            assert_eq!(tr!(@ catalog, "char-count", count = 3_usize), "3 символи");
-            assert_eq!(
-                tr!(@ catalog, "char-count", count = 10_usize),
-                "10 символів"
-            );
-            assert_eq!(
-                tr!(@ catalog, "matches-replaced", count = 1_usize),
-                "Замінено 1 збіг"
-            );
-            assert_eq!(
-                tr!(@ catalog, "matches-replaced", count = 2_usize),
-                "Замінено 2 збіги"
-            );
-            assert_eq!(
-                tr!(@ catalog, "matches-replaced", count = 5_usize),
-                "Замінено 5 збігів"
-            );
-            assert_eq!(
-                tr!(@ catalog, "folder-truncated", count = 1_usize),
-                "Показано лише перший 1 файл"
-            );
-            assert_eq!(
-                tr!(@ catalog, "folder-truncated", count = 2_usize),
-                "Показано лише перші 2 файли"
-            );
-            assert_eq!(
-                tr!(@ catalog, "folder-truncated", count = 5_usize),
-                "Показано лише перші 5 файлів"
-            );
-        }
-        other => panic!("unexpected locale {other}"),
+    let (_, cases) = PLURAL_CASES
+        .iter()
+        .find(|(code, _)| *code == lang)
+        .unwrap_or_else(|| panic!("unexpected locale {lang}"));
+    for &(id, count, expected) in *cases {
+        assert_eq!(tr!(@ catalog, id, count = count), expected);
+    }
+    if lang == "en-US" {
+        assert_eq!(
+            tr!(@ catalog, "match-of-total", current = 1_usize, total = 1_usize),
+            "1 of 1 match"
+        );
+        assert_eq!(
+            tr!(@ catalog, "match-of-total", current = 2_usize, total = 5_usize),
+            "2 of 5 matches"
+        );
     }
 }
 
